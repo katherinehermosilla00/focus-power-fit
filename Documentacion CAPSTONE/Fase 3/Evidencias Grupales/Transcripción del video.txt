@@ -1,0 +1,464 @@
+0:01
+Buenos días, hoy les vamos a presentar nuestro proyecto Focus PowerFit, una
+
+0:04
+solución tecnológica que busca resolver la gestión dispersa de los procesos
+
+0:08
+administrativos en las sucursales del gimnasio, beneficiando tanto al dueño como
+
+0:12
+a sus clientes.
+
+0:13
+Nuestro equipo está conformado por Catherine Hermosilla como Scrum Master,
+
+0:17
+Martina Vergara como Product Owner y Javier Vargas como Developer.
+
+0:20
+Nuestro objetivo general fue desarrollar una plataforma web con enfoque CRM que
+
+0:25
+permitiría centralizar la administración del gimnasio y entregar a los clientes
+
+0:28
+acceso controlado a su información.
+
+0:30
+Para lograrlo, establecimos 7 objetivos específicos, entre ellos analizamos los
+
+0:33
+requerimientos, diseñar la solución, implementar la gestión de clientes,
+
+0:37
+profesores, planos, horarios, asistencia y contratos.
+
+0:40
+También incorporamos autenticación, recordatorios por correo electrónico, un
+
+0:44
+chatbot y pruebas para validar el funcionamiento del sistema.
+
+0:47
+Para organizar el desarrollo del proyecto, utilizamos la metodología Scrum,
+
+0:50
+trabajando mediante un producto flaco priorizado y distintos ciclos de
+
+0:53
+desarrollo llamados Sprint.
+
+0:54
+En total, organizamos el trabajo en 6 etapas, comenzando con la planificación y
+
+0:58
+arquitectura base, continuando con la autenticación, gestión de clientes,
+
+1:03
+profesores y clases, luego los contratos y portal del cliente, la automatización e
+
+1:07
+integración, y finalmente las pruebas y entrega final.
+
+1:10
+En cuanto a los roles, mi responsabilidad como product propietario fue representar la
+
+1:14
+necesidad del cliente, priorizar el producto blanco y validar que las
+
+1:17
+funcionalidades entregarán valor al proyecto.
+
+1:19
+Catherine, como Scrum Master, estuvo encargada de facilitar la metodología,
+
+1:23
+coordinar las reuniones y apoyar el cumplimiento del proceso.
+
+1:26
+Por último, Javier, como Desarrollador, participó en el análisis, diseño,
+
+1:29
+implementación, integración, pruebas y documentación del sistema.
+
+1:33
+Durante la planificación y ejecución, el proyecto fue avanzado a través de los
+
+1:37
+distintos sprints.
+
+1:39
+Entre los sprints 1 y 4, establecimos las bases
+
+1:41
+del sistema y cerramos los requerimientos.
+
+1:43
+Entre los sprints 5 y 7, implementamos un primer hito relacionado con el registro y
+
+1:47
+acceso al panel.
+
+1:48
+Posteriormente, entre los sprints 8 y 10, se desarrollaron distintos módulos, aunque
+
+1:52
+algunas mejoras requieren más tiempo del esperado.
+
+1:56
+Entre los sprints 11 y 12, trabajamos en integración y en seguridad.
+
+2:00
+En los sprints 13 y 14, apareció el chatbot
+
+2:02
+un retraso es respecto a lo planificado.
+
+2:04
+Finalmente, entre los sprints 15 y 18, continuamos realizando correcciones.
+
+2:09
+Frente a estas dificultades, tomamos decisiones como priorizar el CRM, dejar
+
+2:13
+los pagos y firmas presenciales fuera de la plataforma, limitar los permisos según
+
+2:17
+el tipo de usuario, integra N8N para el chatbot Bitbot y refuerza la autenticación
+
+2:22
+y seguridad
+
+2:24
+y pruebas antes del despliegue.
+
+2:27
+El diagrama de componentes muestra que el sistema cuenta con un front-end web.
+
+2:31
+desarrollado para administradores y clientes.
+
+2:33
+El front-end se comunica con un back-end construido con Node.js y Express.
+
+2:37
+Este mismo gestiona la lógica de negocio y permite acceder a la base de datos MySQL.
+
+2:42
+alojada en IPEN.
+
+2:43
+También se integró n8n para Fitbot y un servicio SMTP que permite el envío de
+
+2:49
+correos electrónicos.
+
+2:50
+El flujo general permite que las solicitudes sean realizadas desde la
+
+2:53
+interfaz web, procesadas por el backend y
+
+2:55
+almacenadas o consultadas en la base de datos.
+
+2:58
+El modelo de datos organiza la información del
+
+3:00
+gimnasio en distintas entidades relacionadas.
+
+3:02
+Existen sucursales, clientes, contratos, recordatorios, profesores y usuarios.
+
+3:06
+La entidad cliente se relaciona con sucursales y contratos.
+
+3:09
+Los profesores se relacionan con sucursales y horarios.
+
+3:12
+Los horarios están asociados a los profesores y permiten crear asignaciones.
+
+3:15
+entre cliente y clases.
+
+3:16
+Las asignaciones registran la fecha de inicio
+
+3:18
+y termino y el estado y las asistencias.
+
+3:20
+También contamos con entidades para aviones, pagos, máquinas y mantenimiento.
+
+3:24
+Los usuarios registran la autenticación, mientras que imágenes permiten almacenar
+
+3:28
+referencias e indicar si pueden mostrarse públicamente.
+
+3:31
+Para la demostración del proyecto, se optó por mostrarlo en tres vistas principales:
+
+3:36
+administrador, cliente y chatbot.
+
+3:38
+Comenzaremos con la vista de administrador, desde la cual se tiene
+
+3:41
+acceso a un panel centralizado para gestionar
+
+3:43
+los principales aspectos del gimnasio.
+
+3:46
+En el menú lateral se encuentran los módulos de gestión de clientes, de
+
+3:49
+profesores, de planos, de asignaciones y de asistencias, además de administración
+
+3:53
+de sucursales, gestión de máquinas, administración de imágenes, gestión de
+
+3:57
+horarios, administración de contratos, gestión
+
+3:59
+de pagos y visualización de notificaciones.
+
+4:02
+Además, el panel administrativo cuenta con un resumen general que permite visualizar
+
+4:06
+de manera rápida la información relevante, como la cantidad de clientes, profesores,
+
+4:10
+sucursales y otros datos importantes para la administración del sistema.
+
+4:14
+Este panel también permite acceder a diferentes secciones de manera organizada,
+
+4:19
+facilitando la gestión de usuarios, servicios, recursos y operaciones del
+
+4:24
+gimnasio desde una única plataforma.
+
+4:33
+En cuanto a la vista del cliente, este solamente cuenta con la visualización de
+
+4:37
+sus datos personales y poder obtener la copia de su contrato en cualquier momento.
+
+4:47
+Por su parte, el chatbot responde a las preguntas de forma correcta, entregando la
+
+4:51
+información correspondiente, como el número
+
+4:53
+de contacto del gimnasio y su ubicación.
+
+5:00
+Ahora pasamos a las pruebas y mejoras.
+
+5:02
+Esta etapa fue muy importante porque necesitamos comprobar que el sistema
+
+5:05
+funcionara correctamente.
+
+5:07
+Para esto utilizamos distintas herramientas.
+
+5:09
+En el backend realizamos 126 pruebas automatizadas, todas aprobadas.
+
+5:13
+También ejecutamos 38 pruebas con Postman y 34 con Playwright, obteniendo resultados
+
+5:18
+positivos en ambas.
+
+5:20
+Además, utilizamos Lighthouse para revisar el rendimiento y N8 para evaluar las
+
+5:24
+conversaciones del chatbot y OCEI para ar- para analizar la seguridad, donde no se
+
+5:30
+detectaron alertas altas.
+
+5:32
+Durante la prueba encontramos 5 defectos, de los cuales logramos corregir 4.
+
+5:36
+Una de las mejoras más importantes fue reducir el tiempo de carga de la página
+
+5:40
+principal en los teléfonos de casi 15 segundos a 2.
+
+5:45
+También solucionamos un problema que permite cancelar una misma clase de más de
+
+5:49
+una vez.
+
+5:50
+Todo esto nos ayuda a mejorar el rendimiento general de la plataforma.
+
+5:55
+En esta diapositiva podemos ver cómo organizamos nuestro repositorio, separando
+
+5:58
+el frontend y el backend.
+
+6:00
+También incorporamos una carpeta de documentación de Capton, donde podemos
+
+6:04
+guardar la evidencia de cada fase del proyecto.
+
+6:06
+Además, organizamos los archivos de prueba en una carpeta específica.
+
+6:10
+Esto nos permite mantener un mayor orden y encontrar fácilmente tanto el código como
+
+6:14
+la documentación.
+
+6:15
+Para trabajar en equipo, utilizamos GitHub, que nos permite guardar los
+
+6:19
+cambios y llevar un registro de los avances.
+
+6:21
+Como pueden ver en las estadísticas, los tres integrantes realizamos aportes
+
+6:24
+durante el desarrollo, aunque cada uno tenía un rol definido.
+
+6:27
+Dentro del SCRAT, todos participamos en diferentes actividades, desde la
+
+6:32
+planificación hasta el desarrollo y las pruebas y la documentación.
+
+6:36
+Esto fue importante para mantener un trabajo
+
+6:38
+colaborativo y avanzar con el proyecto.
+
+6:41
+En cuanto al perfil de egreso, este proyecto nos permite poner en práctica
+
+6:44
+varios conocimientos adquiridos durante la carrera.
+
+6:47
+Por ejemplo, comenzamos analizando las necesidades reales del gimnasio para
+
+6:50
+Diseñar una solución que ayude a organizar su proceso.
+
+6:53
+Después trabajamos en el desarrollo de la plataforma, conectando el front y el
+
+6:57
+backend y la base de datos.
+
+6:59
+También aplicamos conocimientos de calidad mediante distintas pruebas, lo que nos
+
+7:03
+permitió detectar errores realizados y también gestión de proyectos.
+
+7:09
+En cuanto a nuestras raíces profesionales, cada integrante pudo relacionar este
+
+7:13
+proyecto con el con el área en la que le gusta desarrollarse.
+
+7:17
+En primer lugar, Martina Vergara, quien apoyó el rol como Pro Owner, tiene
+
+7:21
+interés en la gestión de proyectos.
+
+7:24
+Su participación le permite fortalecer habilidades relacionadas con la
+
+7:28
+organización y priorización de requerimientos.
+
+7:30
+Por otra parte, Javier Vergara, quien cumplió el rol de desarrollador, tiene
+
+7:34
+intereses en la ciencia de datos, ya que la información que genera el sistema
+
+7:39
+podría utilizarse un futuro para identificar
+
+7:41
+patrones y apoyando la toma de decisiones.
+
+7:44
+Finalmente, en mi caso, como scrum master, mis intereses están relacionados con la
+
+7:48
+gestión de proyectos TIC y el desarrollo de software y la calidad.
+
+7:52
+Este proyecto me ha permitido fortalecer mis habilidades de la organización y
+
+7:56
+coordinación del equipo, además de participar en técnicas actividades.
+
+8:00
+De esta manera, cada uno pudo aplicar su conocimiento y fortalecer habilidades.
+
+8:04
+relacionados con sus intereses profesionales.
+
+8:08
+Para finalizar, como equipo consideramos que Focus PowerFin nos permite cumplir con
+
+8:13
+el objetivo principal del proyecto, que era desarrollar una solución para
+
+8:16
+centralizar la gestión del gimnasio, logrando integrar diferentes módulos
+
+8:20
+administrativos, establecer accesos diferenciados para administradores y
+
+8:24
+clientes, y realizar pruebas para validar el funcionamiento de la plataforma.
+
+8:28
+Durante el desarrollo, enfrentamos diferentes desafíos técnicos y tuvimos que
+
+8:32
+realizar ajustes, lo que nos permite aplicar
+
+8:34
+nuestros conocimientos y encontrar soluciones.
+
+8:37
+Además, esta experiencia nos permite fortalecer nuestras habilidades.
+
+8:40
+profesionales en el trabajo del equipo y la solución de problemas.
+
+8:46
+Con esto damos por finalizada nuestra presentación.
+
+8:48
+Muchas gracias por su atención.
