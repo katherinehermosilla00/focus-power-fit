@@ -14,10 +14,25 @@ export const DIAS_SEMANA = [
 
 export const PREFIJO_CLASE = "Recordatorio de clase - ";
 
-// Regla del gimnasio: una clase se cancela con al menos 6 horas de
-// anticipación; si no, el cliente la pierde.
+// Contrato, cláusula 10: si el cliente falta sin avisar con al menos 6 horas
+// hábiles de antelación, dentro del horario de funcionamiento del local, la
+// sesión se considera realizada. Solo cuentan las horas en que el local está
+// abierto (cláusula 7): lunes a viernes de 6:00 a 22:00, sábado y domingo de
+// 9:00 a 14:00.
 export const HORAS_MINIMAS_CANCELACION = 6;
-const ANTICIPACION_CANCELACION_MS = HORAS_MINIMAS_CANCELACION * 60 * 60 * 1000;
+
+const HORARIO_ATENCION = { semana: [6, 22], finDeSemana: [9, 14] };
+
+// Apertura y cierre del local el día de la fecha dada.
+const atencionDelDia = (fecha) => {
+  const finDeSemana = fecha.getDay() === 0 || fecha.getDay() === 6;
+  const [abre, cierra] = finDeSemana
+    ? HORARIO_ATENCION.finDeSemana
+    : HORARIO_ATENCION.semana;
+  const dia = (hora) =>
+    new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate(), hora, 0, 0, 0);
+  return { abre: dia(abre), cierra: dia(cierra) };
+};
 
 export const WHATSAPP_GIMNASIO = "+56 9 8298 5606";
 
@@ -28,9 +43,30 @@ export const obtenerFechaLocal = (fecha) =>
     String(fecha.getDate()).padStart(2, "0"),
   ].join("-");
 
-// Hasta este momento el cliente cancela sin perder la clase.
-export const limiteDeCancelacion = (inicioClase) =>
-  new Date(inicioClase.getTime() - ANTICIPACION_CANCELACION_MS);
+// Hasta este momento el cliente puede cancelar: se descuentan hacia atrás 6
+// horas en que el local está abierto. Por ejemplo, para una clase del lunes a
+// las 7:00 el plazo vence el domingo a las 9:00.
+export const limiteDeCancelacion = (inicioClase) => {
+  let faltanMs = HORAS_MINIMAS_CANCELACION * 60 * 60 * 1000;
+  let cursor = new Date(inicioClase);
+
+  // Ocho días bastan de sobra: cada semana el local abre más de 6 horas.
+  for (let dias = 0; dias < 8; dias += 1) {
+    const { abre, cierra } = atencionDelDia(cursor);
+    const hasta = cursor < cierra ? cursor : cierra;
+
+    if (hasta > abre) {
+      const disponibleMs = hasta.getTime() - abre.getTime();
+      if (disponibleMs >= faltanMs) return new Date(hasta.getTime() - faltanMs);
+      faltanMs -= disponibleMs;
+    }
+
+    // Se sigue contando desde el final del día anterior.
+    cursor = new Date(abre.getFullYear(), abre.getMonth(), abre.getDate() - 1, 23, 59, 59, 999);
+  }
+
+  return new Date(inicioClase.getTime() - HORAS_MINIMAS_CANCELACION * 60 * 60 * 1000);
+};
 
 // Por ejemplo «martes 10/11 a las 10:00».
 export const mostrarDiaHora = (fecha) => {

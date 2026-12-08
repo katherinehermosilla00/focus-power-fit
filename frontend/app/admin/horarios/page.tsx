@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "../../auth/AuthContext";
 import { useCerrarSolo } from "../../components/useCerrarSolo";
+import { registrarError } from "../../components/registrarError";
 
 
 type Estado = "Activo" | "Inactivo";
@@ -89,12 +90,188 @@ function horaCorta(hora: string) {
   return hora.slice(0, 5);
 }
 
+type Cliente = { id: number; nombre: string; rut: string | null };
+
+type Plan = {
+  id: number;
+  nombre: string;
+  modalidad: Modalidad | null;
+  duracionMeses: number | null;
+  estado: Estado;
+};
+
+type Asignacion = {
+  id: number;
+  clienteId: number;
+  horarioId: number;
+  estado: "Activa" | "Congelada" | "Finalizada";
+  cliente: { nombre: string } | null;
+};
+
+// Cliente que se asigna a una clase desde Horarios.
+type DatosCliente = { clienteId: string; planId: string; fechaInicio: string; busqueda: string };
+
+const hoyTexto = () => {
+  const hoy = new Date();
+  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(hoy.getDate()).padStart(2, "0")}`;
+};
+
+const datosClienteVacios = (): DatosCliente => ({
+  clienteId: "",
+  planId: "",
+  fechaInicio: hoyTexto(),
+  busqueda: "",
+});
+
+const sinFormatoRut = (texto: string) => texto.replace(/[.\s-]/g, "").toLowerCase();
+
+// Plan que sirve para la clase: activo y de la misma modalidad (o sin modalidad).
+const planCompatible = (plan: Plan, modalidad: Modalidad) =>
+  plan.estado === "Activo" && (!plan.modalidad || plan.modalidad === modalidad);
+
+function CamposCliente({
+  id,
+  valor,
+  cambiar,
+  clientes,
+  planes,
+  modalidad,
+  obligatorio,
+}: {
+  id: string;
+  valor: DatosCliente;
+  cambiar: (datos: DatosCliente) => void;
+  clientes: Cliente[];
+  planes: Plan[];
+  modalidad: Modalidad;
+  obligatorio: boolean;
+}) {
+  const texto = valor.busqueda.trim().toLocaleLowerCase("es-CL");
+  const filtrados = clientes.filter(
+    (cliente) =>
+      !texto ||
+      cliente.nombre.toLocaleLowerCase("es-CL").includes(texto) ||
+      (cliente.rut !== null && sinFormatoRut(cliente.rut).includes(sinFormatoRut(texto)))
+  );
+  const seleccionado = clientes.find((cliente) => String(cliente.id) === valor.clienteId);
+  const opciones =
+    seleccionado && !filtrados.includes(seleccionado) ? [seleccionado, ...filtrados] : filtrados;
+  const planesCompatibles = planes.filter((plan) => planCompatible(plan, modalidad));
+
+  return (
+    <>
+      <div>
+        <label htmlFor={`${id}-buscar`} className="horarios-campo-etiqueta">
+          Buscar cliente por nombre o RUT
+        </label>
+        <input
+          id={`${id}-buscar`}
+          type="search"
+          placeholder="Ej.: 12.345.678-9"
+          value={valor.busqueda}
+          onChange={(evento) => cambiar({ ...valor, busqueda: evento.target.value })}
+          className="horarios-control"
+        />
+      </div>
+
+      <div>
+        <label htmlFor={`${id}-cliente`} className="horarios-campo-etiqueta">
+          Cliente{obligatorio ? "" : " (opcional)"}
+        </label>
+        <select
+          id={`${id}-cliente`}
+          value={valor.clienteId}
+          required={obligatorio}
+          onChange={(evento) => cambiar({ ...valor, clienteId: evento.target.value })}
+          className="horarios-control"
+        >
+          <option value="">{obligatorio ? "Seleccionar cliente" : "Sin cliente por ahora"}</option>
+          {opciones.map((cliente) => (
+            <option key={cliente.id} value={cliente.id}>
+              {cliente.nombre} — {cliente.rut || "Sin RUT"}
+            </option>
+          ))}
+        </select>
+        {clientes.length === 0 ? (
+          <p className="horarios-muted horarios-ayuda">Todos los clientes ya tienen una clase asignada.</p>
+        ) : texto && filtrados.length === 0 ? (
+          <p className="horarios-muted horarios-ayuda">No hay clientes sin clase con ese nombre o RUT.</p>
+        ) : null}
+      </div>
+
+      {valor.clienteId && (
+        <>
+          <div>
+            <label htmlFor={`${id}-plan`} className="horarios-campo-etiqueta">
+              Plan del cliente
+            </label>
+            <select
+              id={`${id}-plan`}
+              value={valor.planId}
+              required
+              onChange={(evento) => cambiar({ ...valor, planId: evento.target.value })}
+              className="horarios-control"
+            >
+              <option value="">Seleccionar plan</option>
+              {planesCompatibles.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {plan.nombre}
+                  {plan.modalidad ? ` — ${plan.modalidad}` : ""}
+                  {plan.duracionMeses ? ` — ${plan.duracionMeses} meses` : ""}
+                </option>
+              ))}
+            </select>
+            {planesCompatibles.length === 0 && (
+              <p className="horarios-muted horarios-ayuda">
+                No hay planes activos para una clase {modalidad.toLowerCase()}.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-inicio-plan`} className="horarios-campo-etiqueta">
+              Fecha de inicio del plan
+            </label>
+            <input
+              id={`${id}-inicio-plan`}
+              type="date"
+              required
+              value={valor.fechaInicio}
+              onChange={(evento) => cambiar({ ...valor, fechaInicio: evento.target.value })}
+              className="horarios-control"
+            />
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+// Revisa los datos del cliente antes de enviarlos; devuelve el problema o "".
+function problemaCliente(datos: DatosCliente, planes: Plan[], modalidad: Modalidad) {
+  if (!datos.clienteId) return "";
+  const plan = planes.find((p) => String(p.id) === datos.planId);
+  if (!plan) return "Selecciona el plan del cliente.";
+  if (!planCompatible(plan, modalidad)) {
+    return `El plan ${plan.nombre} no sirve para una clase ${modalidad.toLowerCase()}.`;
+  }
+  if (!datos.fechaInicio) return "Indica la fecha de inicio del plan.";
+  return "";
+}
+
 export default function HorariosPage() {
   const router = useRouter();
   const { usuario, token, cargando } = useAuth();
 
   const [horarios, setHorarios] = useState<Horario[]>([]);
   const [profesores, setProfesores] = useState<Profesor[]>([]);
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [planes, setPlanes] = useState<Plan[]>([]);
+  const [asignaciones, setAsignaciones] = useState<Asignacion[]>([]);
+  const [datosCliente, setDatosCliente] = useState<DatosCliente>(datosClienteVacios);
+  const [asignandoEn, setAsignandoEn] = useState<Horario | null>(null);
+  const [datosAsignar, setDatosAsignar] = useState<DatosCliente>(datosClienteVacios);
+  const [errorAsignar, setErrorAsignar] = useState("");
 
   const [profesorId, setProfesorId] = useState("");
   const [diaSemana, setDiaSemana] = useState<DiaSemana | "">("");
@@ -148,17 +325,23 @@ export default function HorariosPage() {
         headers: { Authorization: `Bearer ${token}` },
       };
 
-      const [horariosRespuesta, profesoresRespuesta] =
+      const [horariosRespuesta, profesoresRespuesta, clientesRespuesta, planesRespuesta, asignacionesRespuesta] =
         await Promise.all([
           axios.get<Horario[]>(`${API_URL}/horarios`, config),
           axios.get<Profesor[]>(`${API_URL}/profesores`, config),
+          axios.get<Cliente[]>(`${API_URL}/clientes`, config),
+          axios.get<Plan[]>(`${API_URL}/planes`, config),
+          axios.get<Asignacion[]>(`${API_URL}/asignaciones`, config),
         ]);
 
       setHorarios(horariosRespuesta.data);
       setProfesores(profesoresRespuesta.data);
+      setClientes(clientesRespuesta.data);
+      setPlanes(planesRespuesta.data);
+      setAsignaciones(asignacionesRespuesta.data);
       setErrorCarga("");
     } catch (error) {
-      console.error("Error al cargar horarios:", error);
+      registrarError("Error al cargar horarios:", error);
       setErrorCarga(
         mensajeError(error, "No se pudieron cargar los horarios.")
       );
@@ -187,6 +370,7 @@ export default function HorariosPage() {
     setModalidad("Individual");
     setCupos("1");
     setHorarioEditandoId(null);
+    setDatosCliente(datosClienteVacios());
 
     if (limpiarMensajes) {
       setErrorFormulario("");
@@ -204,6 +388,29 @@ export default function HorariosPage() {
     [profesores, profesorId]
   );
 
+  // Clientes de cada clase: los que ocupan cupo (activos o congelados).
+  const clientesPorHorario = useMemo(() => {
+    const mapa = new Map<number, Asignacion[]>();
+    for (const asignacion of asignaciones) {
+      if (asignacion.estado === "Finalizada") continue;
+      mapa.set(asignacion.horarioId, [...(mapa.get(asignacion.horarioId) ?? []), asignacion]);
+    }
+    return mapa;
+  }, [asignaciones]);
+
+  // Un cliente tiene una sola clase activa o congelada a la vez.
+  const clientesSinClase = useMemo(() => {
+    const conClase = new Set(
+      asignaciones.filter((a) => a.estado !== "Finalizada").map((a) => a.clienteId)
+    );
+    return clientes.filter((cliente) => !conClase.has(cliente.id));
+  }, [asignaciones, clientes]);
+
+  const nombresClientes = (horario: Horario) =>
+    (clientesPorHorario.get(horario.id) ?? []).map(
+      (a) => `${a.cliente?.nombre ?? "Cliente"}${a.estado === "Congelada" ? " (congelado)" : ""}`
+    );
+
   const horariosFiltrados = useMemo(() => {
     const texto = busqueda.trim().toLocaleLowerCase("es-CL");
 
@@ -218,6 +425,7 @@ export default function HorariosPage() {
           horario.horaFin,
           horario.modalidad,
           horario.estado,
+          ...(clientesPorHorario.get(horario.id) ?? []).map((a) => a.cliente?.nombre),
         ]
           .map((valor) => valor ?? "")
           .join(" ")
@@ -234,7 +442,7 @@ export default function HorariosPage() {
 
       return coincideBusqueda && coincideEstado && coincideDia;
     });
-  }, [horarios, busqueda, filtroEstado, filtroDia]);
+  }, [horarios, busqueda, filtroEstado, filtroDia, clientesPorHorario]);
 
   const horariosCalendario = useMemo(() =>
     horarios.filter((horario) => !soloActivosCalendario || horario.estado === "Activo")
@@ -271,8 +479,12 @@ export default function HorariosPage() {
       onClick={() => setHorarioDetalle(horario)}
       title="Ver detalle del horario">
       <strong>{horaCorta(horario.horaInicio)}–{horaCorta(horario.horaFin)}</strong>
-      <span>{horario.profesor?.nombre ?? profesores.find((p) => p.id === horario.profesorId)?.nombre ?? "Profesor no disponible"}</span>
-      <small>{horario.modalidad} · {horario.cupos} {horario.cupos === 1 ? "cupo" : "cupos"}{horario.estado === "Inactivo" ? " · Inactivo" : ""}</small>
+      <span><em className="horarios-evento-rotulo">Profe:</em> {horario.profesor?.nombre ?? profesores.find((p) => p.id === horario.profesorId)?.nombre ?? "No disponible"}</span>
+      <span>
+        <em className="horarios-evento-rotulo">{nombresClientes(horario).length > 1 ? "Clientes:" : "Cliente:"}</em>{" "}
+        {nombresClientes(horario).join(", ") || "Sin asignar"}
+      </span>
+      <small>{horario.modalidad} · {nombresClientes(horario).length} de {horario.cupos} {horario.cupos === 1 ? "cupo" : "cupos"}{horario.estado === "Inactivo" ? " · Inactivo" : ""}</small>
     </button>
   );
 
@@ -358,6 +570,14 @@ export default function HorariosPage() {
       return;
     }
 
+    const conCliente = horarioEditandoId === null && Boolean(datosCliente.clienteId);
+    const problema = conCliente ? problemaCliente(datosCliente, planes, modalidad) : "";
+
+    if (problema) {
+      setErrorFormulario(problema);
+      return;
+    }
+
     setGuardando(true);
     setErrorFormulario("");
     setMensaje("");
@@ -378,10 +598,27 @@ export default function HorariosPage() {
     try {
       const editando = horarioEditandoId !== null;
 
+      const nombreCliente = clientes.find(
+        (cliente) => String(cliente.id) === datosCliente.clienteId
+      )?.nombre;
+
       if (editando) {
         await axios.put(
           `${API_URL}/horarios/${horarioEditandoId}`,
           datos,
+          config
+        );
+      } else if (conCliente) {
+        // La clase y la asignación del cliente se guardan juntas: si el
+        // profesor ya tiene esa clase, el cliente se suma a ella.
+        await axios.post(
+          `${API_URL}/asignaciones`,
+          {
+            ...datos,
+            clienteId: Number(datosCliente.clienteId),
+            planId: Number(datosCliente.planId),
+            fechaInicio: datosCliente.fechaInicio,
+          },
           config
         );
       } else {
@@ -393,17 +630,67 @@ export default function HorariosPage() {
       setMensaje(
         editando
           ? "Horario actualizado correctamente."
-          : "Horario registrado correctamente."
+          : conCliente
+            ? `Clase registrada y ${nombreCliente ?? "el cliente"} asignado. También aparece en Asignaciones.`
+            : "Horario registrado correctamente."
       );
 
       await cargarDatos();
     } catch (error) {
-      console.error("Error al guardar horario:", error);
+      registrarError("Error al guardar horario:", error);
       setErrorFormulario(
         mensajeError(error, "No se pudo guardar el horario.")
       );
     } finally {
       setGuardando(false);
+    }
+  };
+
+  const abrirAsignar = (horario: Horario) => {
+    setHorarioDetalle(null);
+    setDatosAsignar(datosClienteVacios());
+    setErrorAsignar("");
+    setAsignandoEn(horario);
+  };
+
+  const asignarCliente = async (evento: FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+    if (!token || !asignandoEn || procesandoId !== null) return;
+
+    const problema = datosAsignar.clienteId
+      ? problemaCliente(datosAsignar, planes, asignandoEn.modalidad)
+      : "Selecciona un cliente.";
+
+    if (problema) {
+      setErrorAsignar(problema);
+      return;
+    }
+
+    setProcesandoId(asignandoEn.id);
+    setErrorAsignar("");
+    setMensaje("");
+
+    try {
+      await axios.post(
+        `${API_URL}/asignaciones`,
+        {
+          horarioId: asignandoEn.id,
+          clienteId: Number(datosAsignar.clienteId),
+          planId: Number(datosAsignar.planId),
+          fechaInicio: datosAsignar.fechaInicio,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      const nombre = clientes.find((c) => String(c.id) === datosAsignar.clienteId)?.nombre;
+      setAsignandoEn(null);
+      await cargarDatos();
+      setMensaje(`${nombre ?? "El cliente"} quedó asignado a la clase. También aparece en Asignaciones.`);
+    } catch (error) {
+      registrarError("Error al asignar cliente:", error);
+      setErrorAsignar(mensajeError(error, "No se pudo asignar el cliente."));
+    } finally {
+      setProcesandoId(null);
     }
   };
 
@@ -450,7 +737,7 @@ export default function HorariosPage() {
         } correctamente.`
       );
     } catch (error) {
-      console.error("Error al cambiar estado:", error);
+      registrarError("Error al cambiar estado:", error);
       setErrorCarga(
         mensajeError(error, "No se pudo cambiar el estado.")
       );
@@ -487,7 +774,7 @@ export default function HorariosPage() {
       await cargarDatos();
       setMensaje("Horario eliminado correctamente.");
     } catch (error) {
-      console.error("Error al eliminar horario:", error);
+      registrarError("Error al eliminar horario:", error);
       setErrorCarga(
         mensajeError(error, "No se pudo eliminar el horario.")
       );
@@ -543,6 +830,11 @@ export default function HorariosPage() {
         .horarios-control { width:100%; min-width:0; min-height:43px; padding:10px 12px; border:1px solid #414141; border-radius:10px; background:#000; color:#fff; color-scheme:dark; font:inherit; }
         .horarios-control:focus { outline:2px solid #dc2626; outline-offset:1px; }
         .horarios-formulario-acciones { display:flex; flex-wrap:wrap; gap:10px; }
+        .horarios-seccion-cliente { display:grid; gap:16px; padding-top:16px; border-top:1px solid #333; }
+        .horarios-seccion-cliente h3 { margin:0; color:#fff; font-size:15px; font-weight:700; }
+        .horarios-ayuda { font-size:12px; margin-top:6px; }
+        .horarios-clientes { margin:0; padding:0; list-style:none; display:grid; gap:4px; }
+        .horarios-clientes li { color:#fff; font-size:13px; }
         .horarios-boton { display:inline-flex; align-items:center; justify-content:center; padding:10px 14px; border-radius:10px; font-size:13px; font-weight:700; border:1px solid #555; background:#000; color:#fff; cursor:pointer; white-space:nowrap; }
         .horarios-boton:hover:not(:disabled) { border-color:#dc2626; }
         .horarios-boton:disabled { opacity:.5; cursor:not-allowed; }
@@ -582,6 +874,7 @@ export default function HorariosPage() {
          .horarios-evento:hover { background:#401010; }
          .horarios-evento span { color:#f4f4f5; }
          .horarios-evento small { color:#d4d4d8; }
+         .horarios-evento-rotulo { font-style:normal; font-weight:700; color:#fca5a5; }
          .horarios-cal-mes { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
          .horarios-cal-mes .horarios-cal-celda { min-height:100px; }
          .horarios-cal-mes .horarios-cal-nombre { padding:8px 0; }
@@ -1026,6 +1319,28 @@ export default function HorariosPage() {
               </div>
             )}
 
+            {horarioEditandoId === null ? (
+              <div className="horarios-seccion-cliente">
+                <h3>Asignar cliente a esta clase</h3>
+                <p className="horarios-muted">
+                  Opcional. El cliente queda asignado con este profesor, día y hora, y se ve también en Asignaciones.
+                </p>
+                <CamposCliente
+                  id="nuevo-horario"
+                  valor={datosCliente}
+                  cambiar={setDatosCliente}
+                  clientes={clientesSinClase}
+                  planes={planes}
+                  modalidad={modalidad}
+                  obligatorio={false}
+                />
+              </div>
+            ) : (
+              <p className="horarios-muted">
+                Para agregar un cliente a esta clase usa «Asignar cliente» en el listado.
+              </p>
+            )}
+
             {errorFormulario && (
               <p
                 role="alert"
@@ -1049,7 +1364,9 @@ export default function HorariosPage() {
                 {guardando
                   ? "Guardando..."
                   : horarioEditandoId === null
-                    ? "Registrar horario"
+                    ? datosCliente.clienteId
+                      ? "Registrar clase y asignar cliente"
+                      : "Registrar horario"
                     : "Guardar cambios"}
               </button>
 
@@ -1140,6 +1457,7 @@ export default function HorariosPage() {
                       <th>Profesor</th>
                       <th>Día y hora</th>
                       <th>Modalidad</th>
+                      <th>Clientes</th>
                       <th>Estado</th>
                       <th>Acciones</th>
                     </tr>
@@ -1181,6 +1499,21 @@ export default function HorariosPage() {
                         </td>
 
                         <td>
+                          {nombresClientes(horario).length > 0 ? (
+                            <ul className="horarios-clientes">
+                              {nombresClientes(horario).map((nombre, indice) => (
+                                <li key={`${indice}-${nombre}`}>{nombre}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span className="horarios-muted">Sin clientes</span>
+                          )}
+                          <p className="horarios-muted">
+                            {nombresClientes(horario).length} de {horario.cupos} ocupados
+                          </p>
+                        </td>
+
+                        <td>
                           <span
                             className={
                               horario.estado === "Activo"
@@ -1202,6 +1535,26 @@ export default function HorariosPage() {
                               className="horarios-boton horarios-boton-secundario"
                             >
                               Ver
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={
+                                procesandoId !== null ||
+                                horario.estado !== "Activo" ||
+                                nombresClientes(horario).length >= horario.cupos
+                              }
+                              title={
+                                horario.estado !== "Activo"
+                                  ? "Activa el horario para asignar clientes"
+                                  : nombresClientes(horario).length >= horario.cupos
+                                    ? "La clase no tiene cupos disponibles"
+                                    : undefined
+                              }
+                              onClick={() => abrirAsignar(horario)}
+                              className="horarios-boton horarios-boton-rojo"
+                            >
+                              Asignar cliente
                             </button>
 
                             <button
@@ -1335,7 +1688,12 @@ export default function HorariosPage() {
               </p>
 
               <p>
-                <strong>Cupos:</strong> {horarioDetalle.cupos}
+                <strong>Cupos:</strong> {nombresClientes(horarioDetalle).length} de {horarioDetalle.cupos} ocupados
+              </p>
+
+              <p>
+                <strong>Clientes:</strong>{" "}
+                {nombresClientes(horarioDetalle).join(", ") || "Sin clientes"}
               </p>
 
               <p>
@@ -1360,6 +1718,65 @@ export default function HorariosPage() {
                 Editar horario
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* VENTANA PARA ASIGNAR CLIENTE */}
+      {asignandoEn && (
+        <div
+          className="clientes-modal-overlay"
+          onClick={() => setAsignandoEn(null)}
+        >
+          <div
+            className="clientes-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="asignar-cliente-titulo"
+            onClick={(evento) => evento.stopPropagation()}
+          >
+            <h2 id="asignar-cliente-titulo">Asignar cliente</h2>
+            <p className="horarios-muted">
+              {asignandoEn.diaSemana}, {horaCorta(asignandoEn.horaInicio)}–{horaCorta(asignandoEn.horaFin)} con{" "}
+              {asignandoEn.profesor?.nombre ??
+                profesores.find((p) => p.id === asignandoEn.profesorId)?.nombre ??
+                "el profesor"}{" "}
+              · {asignandoEn.modalidad} · {nombresClientes(asignandoEn).length} de {asignandoEn.cupos} ocupados
+            </p>
+
+            <form onSubmit={asignarCliente} className="horarios-formulario">
+              <CamposCliente
+                id="asignar"
+                valor={datosAsignar}
+                cambiar={setDatosAsignar}
+                clientes={clientesSinClase}
+                planes={planes}
+                modalidad={asignandoEn.modalidad}
+                obligatorio
+              />
+
+              {errorAsignar && (
+                <p role="alert" className="admin-alert admin-alert-error">
+                  {errorAsignar}
+                </p>
+              )}
+
+              <div className="horarios-detalle-acciones">
+                <button
+                  type="button"
+                  onClick={() => setAsignandoEn(null)}
+                  className="horarios-boton horarios-boton-secundario"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={procesandoId !== null}
+                  className="horarios-boton horarios-boton-rojo"
+                >
+                  {procesandoId === asignandoEn.id ? "Asignando..." : "Asignar cliente"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

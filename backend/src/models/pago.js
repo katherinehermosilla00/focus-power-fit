@@ -13,9 +13,11 @@ const Pago = sequelize.define(
       primaryKey: true,
     },
 
+    // Queda en NULL si se elimina el cliente: el pago se conserva para la
+    // contabilidad, sin los datos de la persona.
     clienteId: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
       references: {
         model: Cliente,
         key: "id",
@@ -80,11 +82,13 @@ const Pago = sequelize.define(
 Cliente.hasMany(Pago, {
   foreignKey: "clienteId",
   as: "pagos",
+  onDelete: "SET NULL",
 });
 
 Pago.belongsTo(Cliente, {
   foreignKey: "clienteId",
   as: "cliente",
+  onDelete: "SET NULL",
 });
 
 Plan.hasMany(Pago, {

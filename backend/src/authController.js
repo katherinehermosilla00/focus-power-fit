@@ -8,6 +8,7 @@ import { enviarCorreo } from "./config/mailer.js";
 import Usuario from "./models/Usuario.js";
 import Cliente from "./models/cliente.js";
 import { ocultarEmail, registrarEvento } from "./utils/auditoria.js";
+import { plantillaCorreo, urlSitio } from "./utils/plantillaCorreo.js";
 import { huellaPassword } from "./utils/sesion.js";
 import {
   buscarPorCorreo,
@@ -142,13 +143,13 @@ const enviarCorreoSinEsperar = (datos, contexto) => {
   });
 };
 
-const plantillaCodigo = (titulo, codigo) => `
-  <p>${titulo}</p>
-  <p style="font-size:24px;font-weight:bold;letter-spacing:4px">
-    ${codigo}
-  </p>
-  <p>Este código vence en 10 minutos. Si no lo solicitaste, ignora este correo.</p>
-`;
+const plantillaCodigo = (titulo, instruccion, codigo) =>
+  plantillaCorreo({
+    titulo,
+    parrafos: [instruccion],
+    codigo,
+    notas: ["Este código vence en 10 minutos. Si no lo solicitaste, ignora este correo: tu cuenta sigue segura."],
+  });
 
 const crearTokenUsuario = (usuario) =>
   jwt.sign(
@@ -323,7 +324,14 @@ export const registrarUsuario = async (req, res) => {
         await enviarCorreoLimitado({
           to: emailNormalizado,
           subject: "Ya tienes una cuenta - Focus Power Fit",
-          html: "<p>Este correo ya tiene una cuenta. Inicia sesión o usa la opción para recuperar tu contraseña.</p>",
+          ...plantillaCorreo({
+            titulo: "Ya tienes una cuenta",
+            parrafos: [
+              "Este correo ya tiene una cuenta en Focus Power Fit. Inicia sesión o, si no recuerdas tu contraseña, usa la opción para recuperarla.",
+            ],
+            boton: { texto: "Iniciar sesión", url: `${urlSitio()}/login/` },
+            notas: ["Si no intentaste crear una cuenta, ignora este correo."],
+          }),
         });
       } else {
         const codigo = generarCodigo();
@@ -331,7 +339,11 @@ export const registrarUsuario = async (req, res) => {
         await enviarCorreoLimitado({
           to: emailNormalizado,
           subject: "Verifica tu correo - Focus Power Fit",
-          html: plantillaCodigo("Tu código de verificación es:", codigo),
+          ...plantillaCodigo(
+            "Verifica tu correo",
+            "Usa este código para terminar de crear tu cuenta:",
+            codigo
+          ),
         });
 
         // Un registro nuevo reemplaza al anterior y deja sin efecto su código.
@@ -595,7 +607,11 @@ export const solicitarRecuperacion = async (req, res) => {
         {
           to: email,
           subject: "Recupera tu contraseña - Focus Power Fit",
-          html: plantillaCodigo("Tu código de recuperación es:", codigo),
+          ...plantillaCodigo(
+            "Recupera tu contraseña",
+            "Usa este código para crear una contraseña nueva:",
+            codigo
+          ),
         },
         "No se pudo enviar el correo de recuperación"
       );
@@ -614,7 +630,13 @@ export const solicitarRecuperacion = async (req, res) => {
           {
             to: email,
             subject: "Activa tu cuenta - Focus Power Fit",
-            html: "<p>Aún no has activado tu cuenta. Para crear tu contraseña, entra a la página de Focus Power Fit, elige Crear cuenta y usa este mismo correo.</p>",
+            ...plantillaCorreo({
+              titulo: "Activa tu cuenta",
+              parrafos: [
+                "Aún no has activado tu cuenta. Para crear tu contraseña, entra a la página de Focus Power Fit, elige Crear cuenta y usa este mismo correo.",
+              ],
+              boton: { texto: "Crear mi cuenta", url: `${urlSitio()}/registro/` },
+            }),
           },
           "No se pudo enviar el correo de activación"
         );

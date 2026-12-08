@@ -18,6 +18,7 @@ const [
   { default: Asignacion },
   { default: Asistencia },
   { default: Pago },
+  { default: Recordatorio },
 ] = await Promise.all([
   import("../index.js"),
   import("../config/database.js"),
@@ -31,6 +32,7 @@ const [
   import("../models/asignacion.js"),
   import("../models/asistencia.js"),
   import("../models/pago.js"),
+  import("../models/recordatorio.js"),
 ]);
 
 let tokenAdmin;
@@ -254,13 +256,14 @@ test("Eliminar un cliente elimina su cuenta, sus contratos y sus archivos", asyn
   assert.equal(fs.existsSync(archivo), false);
 });
 
-test("No se elimina un cliente con pagos o asignaciones", async () => {
+test("Eliminar un cliente borra todo menos sus pagos", async () => {
   const email = "conpagos@prueba.cl";
   const ficha = await Cliente.create({
     nombres: "Con Pagos",
     nombre: "Con Pagos",
     email,
   });
+  const companero = await Cliente.create({ nombres: "Dupla", nombre: "Dupla" });
   await Usuario.create({
     nombre: "Con Pagos",
     email,
@@ -282,22 +285,53 @@ test("No se elimina un cliente con pagos o asignaciones", async () => {
     fechaVencimiento: "2026-12-01",
     metodoPago: "Efectivo",
   });
+  const profesor = await Profesor.create({ nombre: "Profe Baja" });
+  const [soloSuya, compartida] = await Promise.all([
+    Horario.create({ profesorId: profesor.id, diaSemana: "Lunes", horaInicio: "07:00", horaFin: "08:00" }),
+    Horario.create({
+      profesorId: profesor.id,
+      diaSemana: "Martes",
+      horaInicio: "07:00",
+      horaFin: "08:00",
+      modalidad: "Compartido",
+      cupos: 2,
+    }),
+  ]);
+  const asignacion = await Asignacion.create({
+    clienteId: ficha.id,
+    planId: plan.id,
+    horarioId: soloSuya.id,
+    fechaInicio: "2026-11-01",
+    estado: "Finalizada",
+  });
+  await Asistencia.create({ asignacionId: asignacion.id, fecha: "2026-11-02", estado: "Presente" });
+  await Asignacion.create({ clienteId: ficha.id, planId: plan.id, horarioId: compartida.id, fechaInicio: "2026-11-03" });
+  await Asignacion.create({ clienteId: companero.id, planId: plan.id, horarioId: compartida.id, fechaInicio: "2026-11-03" });
+  await Recordatorio.create({
+    clienteId: ficha.id,
+    tipo: "Clase",
+    titulo: "Recordatorio de clase - 2026-11-10",
+    mensaje: "Hola",
+    fechaEnvio: new Date(),
+  });
 
-  const conPago = await conAdmin(
-    request(app).delete(`/api/clientes/${ficha.id}`)
-  );
-  assert.equal(conPago.status, 409);
-  assert.match(conPago.body.mensaje, /Desactívalo/);
-  assert.ok(await Cliente.findByPk(ficha.id));
-  assert.equal(await Usuario.count({ where: { email } }), 1);
-  assert.ok(await Pago.findByPk(pago.id));
+  const res = await conAdmin(request(app).delete(`/api/clientes/${ficha.id}`));
+  assert.equal(res.status, 200);
 
-  await pago.destroy();
+  assert.equal(await Cliente.findByPk(ficha.id), null);
+  assert.equal(await Usuario.count({ where: { email } }), 0);
+  assert.equal(await Asignacion.count({ where: { clienteId: ficha.id } }), 0);
+  assert.equal(await Asistencia.count({ where: { asignacionId: asignacion.id } }), 0);
+  assert.equal(await Recordatorio.count({ where: { clienteId: ficha.id } }), 0);
 
-  const sinPago = await conAdmin(
-    request(app).delete(`/api/clientes/${ficha.id}`)
-  );
-  assert.equal(sinPago.status, 200);
+  // El pago queda, sin cliente.
+  const pagoGuardado = await Pago.findByPk(pago.id);
+  assert.ok(pagoGuardado);
+  assert.equal(pagoGuardado.clienteId, null);
+
+  // La clase que era solo suya se borra; la compartida sigue con su compañero.
+  assert.equal(await Horario.findByPk(soloSuya.id), null);
+  assert.ok(await Horario.findByPk(compartida.id));
 });
 
 test("Un contrato se guarda con nombre y extensión decididos por el servidor", async () => {

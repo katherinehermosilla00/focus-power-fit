@@ -22,6 +22,7 @@ import { registrarEvento } from "../utils/auditoria.js";
 import {
   HORAS_MINIMAS_CANCELACION,
   PREFIJO_CLASE,
+  mostrarDiaHora,
   proximaClase,
 } from "../utils/clases.js";
 import { estadoContrato } from "../utils/reglas.js";
@@ -568,20 +569,15 @@ export const eliminarCliente = async (
       });
     }
 
-    // En MySQL estas relaciones se borran en cascada: sin este control,
-    // una sola confirmación eliminaría pagos e historial de asistencia.
-    const [pagos, asignaciones] = await Promise.all([
-      Pago.count({ where: { clienteId: cliente.id } }),
-      Asignacion.count({ where: { clienteId: cliente.id } }),
-    ]);
-
-    if (pagos > 0 || asignaciones > 0) {
-      return res.status(409).json({
-        ok: false,
-        mensaje:
-          "El cliente tiene pagos o asignaciones registrados. Desactívalo o elimina primero esos registros.",
-      });
-    }
+    // Dar de baja a un cliente lo elimina por completo: ficha, cuenta,
+    // asignaciones, asistencias, recordatorios y contratos. Los pagos se
+    // conservan para la contabilidad, sin el cliente.
+    const asignaciones = await Asignacion.findAll({
+      where: { clienteId: cliente.id },
+      attributes: ["id", "horarioId"],
+    });
+    const idsAsignaciones = asignaciones.map(({ id }) => id);
+    const idsHorarios = [...new Set(asignaciones.map(({ horarioId }) => horarioId))];
 
     const contratos = await Contrato.findAll({
       where: { clienteId: cliente.id },
@@ -590,11 +586,43 @@ export const eliminarCliente = async (
 
     // Se eliminan juntas la ficha y su cuenta, para no dejar
     // datos personales ni un acceso activo sin cliente asociado.
+    let clasesVacias = 0;
+
     await sequelize.transaction(async (transaction) => {
+      await Pago.update(
+        { clienteId: null },
+        { where: { clienteId: cliente.id }, transaction }
+      );
+
+      if (idsAsignaciones.length > 0) {
+        await Asistencia.destroy({
+          where: { asignacionId: idsAsignaciones },
+          transaction,
+        });
+        await Asignacion.destroy({
+          where: { id: idsAsignaciones },
+          transaction,
+        });
+      }
+
+      await Recordatorio.destroy({
+        where: { clienteId: cliente.id },
+        transaction,
+      });
+
       await Contrato.destroy({
         where: { clienteId: cliente.id },
         transaction,
       });
+
+      // Las clases que eran solo de este cliente quedan vacías: se borran
+      // para no dejar horarios sin nadie en el calendario.
+      for (const horarioId of idsHorarios) {
+        const otras = await Asignacion.count({ where: { horarioId }, transaction });
+        if (otras === 0) {
+          clasesVacias += await Horario.destroy({ where: { id: horarioId }, transaction });
+        }
+      }
 
       if (cliente.email) {
         const cuenta = await buscarPorCorreo(Usuario, cliente.email, {
@@ -633,12 +661,14 @@ export const eliminarCliente = async (
     registrarEvento("cliente_eliminado", {
       clienteId: cliente.id,
       administradorId: req.usuario.id,
+      asignaciones: idsAsignaciones.length,
+      clasesVacias,
     });
 
     res.json({
       ok: true,
       mensaje:
-        "Cliente eliminado correctamente",
+        "Cliente eliminado por completo. Sus pagos se conservan sin datos del cliente.",
     });
   } catch (error) {
     if (error instanceof ForeignKeyConstraintError) {
@@ -741,7 +771,7 @@ export const obtenerMiDashboard = async (req, res) => {
       : [];
 
     // Descuentan una sesión del plan la clase asistida y la clase perdida
-    // (Ausente: no asistió o canceló con menos de 6 horas). La justificada,
+    // (Ausente: no asistió sin avisar a tiempo). La justificada,
     // cancelada a tiempo, no descuenta.
     const sesionesUtilizadas = asistencias.filter(
       ({ estado }) => estado === "Presente" || estado === "Ausente"
@@ -756,6 +786,16 @@ export const obtenerMiDashboard = async (req, res) => {
     const registroSiguiente = siguiente
       ? asistencias.find(({ fecha }) => String(fecha).slice(0, 10) === siguiente.fecha)
       : null;
+    const confirmadaSiguiente = siguiente
+      ? (await Recordatorio.count({
+          where: {
+            clienteId: cliente.id,
+            tipo: "Clase",
+            titulo: `${PREFIJO_CLASE}${siguiente.fecha}`,
+            confirmadaEn: { [Op.ne]: null },
+          },
+        })) > 0
+      : false;
 
     return res.status(200).json({
       ok: true,
@@ -793,6 +833,7 @@ export const obtenerMiDashboard = async (req, res) => {
             limiteCancelacion: siguiente.limiteCancelacion.toISOString(),
             horasMinimasCancelacion: HORAS_MINIMAS_CANCELACION,
             estadoRegistrado: registroSiguiente?.estado ?? null,
+            confirmada: confirmadaSiguiente,
           }
         : null,
       contrato: contrato
@@ -816,8 +857,9 @@ export const obtenerMiDashboard = async (req, res) => {
   }
 };
 
-// El cliente cancela su próxima clase. Con al menos 6 horas de anticipación
-// queda Justificada; con menos, queda Ausente y la clase se pierde.
+// El cliente cancela su próxima clase con al menos 6 horas hábiles de
+// anticipación: queda Justificada y no la pierde. Fuera de ese plazo ya no se
+// puede cancelar (contrato, cláusula 10).
 export const cancelarMiClase = async (req, res) => {
   const fecha =
     typeof req.body?.fecha === "string" ? req.body.fecha.trim() : "";
@@ -871,6 +913,15 @@ export const cancelarMiClase = async (req, res) => {
       });
     }
 
+    // Contrato, cláusula 10: sin aviso con 6 horas hábiles de antelación la
+    // sesión se considera realizada, así que ya no se puede cancelar.
+    if (!clase.aTiempo) {
+      return res.status(409).json({
+        ok: false,
+        mensaje: `El plazo para cancelar esta clase venció el ${mostrarDiaHora(clase.limiteCancelacion)}. Según tu contrato, la sesión se considera realizada.`,
+      });
+    }
+
     // Se revisa aquí y no solo con el índice único de la base: una base que no
     // pasó por la migración de seguridad no tiene ese índice.
     const yaRegistrada = await Asistencia.findOne({
@@ -885,15 +936,13 @@ export const cancelarMiClase = async (req, res) => {
       });
     }
 
-    const estado = clase.aTiempo ? "Justificada" : "Ausente";
+    const estado = "Justificada";
 
     await Asistencia.create({
       asignacionId: asignacion.id,
       fecha,
       estado,
-      observaciones: clase.aTiempo
-        ? `Cancelada por el cliente con al menos ${HORAS_MINIMAS_CANCELACION} horas de anticipación.`
-        : `Cancelada por el cliente con menos de ${HORAS_MINIMAS_CANCELACION} horas de anticipación: la clase se pierde.`,
+      observaciones: `Cancelada por el cliente con al menos ${HORAS_MINIMAS_CANCELACION} horas hábiles de anticipación.`,
     });
 
     await Recordatorio.update(
@@ -919,9 +968,7 @@ export const cancelarMiClase = async (req, res) => {
       ok: true,
       estado,
       aTiempo: clase.aTiempo,
-      mensaje: clase.aTiempo
-        ? "Tu clase fue cancelada. Avisaste a tiempo, así que no la pierdes."
-        : `Tu clase fue cancelada con menos de ${HORAS_MINIMAS_CANCELACION} horas de anticipación, así que se pierde.`,
+      mensaje: "Tu clase fue cancelada. Avisaste a tiempo, así que no la pierdes.",
     });
   } catch (error) {
     if (error instanceof UniqueConstraintError) {
@@ -936,6 +983,104 @@ export const cancelarMiClase = async (req, res) => {
     return res.status(500).json({
       ok: false,
       mensaje: "No se pudo cancelar la clase",
+    });
+  }
+};
+
+// El cliente confirma que asistirá a su próxima clase. Es opcional: si no
+// confirma ni cancela antes del plazo, la clase se da por confirmada igual.
+export const confirmarMiClase = async (req, res) => {
+  const fecha =
+    typeof req.body?.fecha === "string" ? req.body.fecha.trim() : "";
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+    return res.status(400).json({
+      ok: false,
+      mensaje: "Indica la fecha de la clase que quieres confirmar.",
+    });
+  }
+
+  try {
+    const cliente = await buscarPorCorreo(Cliente, req.usuario.email, {
+      attributes: ["id", "email"],
+    });
+
+    if (!cliente) {
+      return res.status(404).json({
+        ok: false,
+        mensaje: "Cliente no encontrado",
+      });
+    }
+
+    const asignacion = await Asignacion.findOne({
+      where: { clienteId: cliente.id, estado: "Activa" },
+      include: [
+        {
+          model: Horario,
+          as: "horario",
+          where: { estado: "Activo" },
+          attributes: ["id", "diaSemana", "horaInicio"],
+        },
+      ],
+      order: [["createdAt", "DESC"]],
+    });
+
+    const clase = asignacion ? proximaClase(asignacion) : null;
+
+    if (!clase || clase.fecha !== fecha) {
+      return res.status(409).json({
+        ok: false,
+        mensaje: "Solo puedes confirmar tu próxima clase.",
+      });
+    }
+
+    const yaRegistrada = await Asistencia.findOne({
+      where: { asignacionId: asignacion.id, fecha },
+      attributes: ["id"],
+    });
+
+    if (yaRegistrada) {
+      return res.status(409).json({
+        ok: false,
+        mensaje: "Esta clase ya fue cancelada o registrada.",
+      });
+    }
+
+    const [confirmados] = await Recordatorio.update(
+      { confirmadaEn: new Date() },
+      {
+        where: {
+          clienteId: cliente.id,
+          tipo: "Clase",
+          titulo: `${PREFIJO_CLASE}${fecha}`,
+          estado: { [Op.ne]: "Cancelado" },
+        },
+      }
+    );
+
+    if (confirmados === 0) {
+      return res.status(409).json({
+        ok: false,
+        mensaje: "Aún no podemos registrar tu confirmación. Inténtalo más tarde.",
+      });
+    }
+
+    registrarEvento("clase_confirmada", {
+      usuarioId: req.usuario.id,
+      clienteId: cliente.id,
+      fecha,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      mensaje: "¡Listo! Confirmaste tu clase. Te esperamos.",
+    });
+  } catch (error) {
+    console.error("Error al confirmar la clase:", error.message);
+
+    return res.status(500).json({
+      ok: false,
+      mensaje: "No se pudo confirmar la clase",
     });
   }
 };

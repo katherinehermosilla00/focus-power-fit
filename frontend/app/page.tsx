@@ -1,11 +1,10 @@
 "use client";
 import Link from "next/link";
 import LogoFocus from "./components/LogoFocus";
-import Image from "next/image";
-import { useEffect, useState } from "react";
 import { useAuth } from "./auth/AuthContext";
 import styles from "./page.module.css";
 import FitBot from "../app/components/FitBot";
+import Promociones from "./components/Promociones";
 type Paquete = {
   clases: number;
   precio: number | null;
@@ -200,60 +199,6 @@ function TablaPlanes({
       </div>    </article>
   );
 }
-type PromocionPublica = { id: number; categoria: string; orden: number };
-const API_IMAGENES = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001").replace(/\/+$/, "");
-function PromocionesInicio() {
-  const [promociones, setPromociones] = useState<PromocionPublica[]>([]);
-  useEffect(() => {
-    const controller = new AbortController();
-    async function cargarPromociones() {
-      try {
-        const respuesta = await fetch(
-          `${API_IMAGENES}/api/imagenes/publicas?categoria=promo`,
-          { signal: controller.signal, cache: "no-store" }
-        );
-        if (!respuesta.ok) return;
-        const datos: unknown = await respuesta.json();
-        if (!controller.signal.aborted && Array.isArray(datos)) {
-          setPromociones(
-            datos.filter((item): item is PromocionPublica =>
-              typeof item === "object" && item !== null &&
-              typeof item.id === "number" && item.categoria === "promo"
-            )
-          );
-        }
-      } catch {
-        // Si el backend no está disponible, el inicio sigue funcionando.
-      }
-    }
-    void cargarPromociones();
-    return () => controller.abort();
-  }, []);
-  if (promociones.length === 0) return null;
-  return (
-    <section aria-labelledby="titulo-promociones" style={{ padding: "clamp(32px, 5vw, 72px) 20px", background: "#101010", color: "#fff" }}>
-      <div style={{ maxWidth: 1180, margin: "0 auto" }}>
-        <p style={{ color: "#f0444d", fontWeight: 800, letterSpacing: "0.16em", fontSize: 12, marginBottom: 10 }}>FOCUS POWER FIT</p>
-        <h2 id="titulo-promociones" style={{ fontSize: "clamp(28px, 4vw, 44px)", fontWeight: 900, margin: "0 0 26px" }}>PROMOCIONES <span style={{ color: "#ed333f" }}>DESTACADAS</span></h2>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: 20 }}>
-          {promociones.map((promocion) => (
-            <div key={promocion.id} style={{ overflow: "hidden", borderRadius: 16, border: "1px solid #333", background: "#1b1b1b" }}>
-              <Image
-                width={1200}
-                height={675}
-                unoptimized
-                src={`${API_IMAGENES}/api/imagenes/${promocion.id}/archivo`}
-                alt="Promoción de Focus Power Fit"
-                loading="lazy"
-                style={{ display: "block", width: "100%", height: "auto", objectFit: "contain" }}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
 export default function Home() {
   const { usuario, cargando } = useAuth();
   const destinoCuenta = usuario?.rol === "admin" ? "/admin" : "/mi-cuenta";
@@ -372,7 +317,7 @@ export default function Home() {
         </div>
       </section>
       {/* PROMOCIONES PUBLICADAS DESDE ADMINISTRACIÓN */}
-      <PromocionesInicio />
+      <Promociones />
       {/* PLANES */}
       <section
         id="planes"

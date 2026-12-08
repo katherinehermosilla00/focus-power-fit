@@ -16,6 +16,7 @@ const [
   { default: Asistencia },
   { default: Recordatorio },
   { procesarRecordatorios },
+  { limiteDeCancelacion },
 ] = await Promise.all([
   import("../index.js"),
   import("../config/database.js"),
@@ -29,6 +30,7 @@ const [
   import("../models/asistencia.js"),
   import("../models/recordatorio.js"),
   import("../services/recordatorioScheduler.js"),
+  import("../utils/clases.js"),
 ]);
 
 // Fechas locales: 2026-11-10, 2026-11-17 y 2026-11-24 son martes.
@@ -42,6 +44,12 @@ let asignacionId;
 const login = async (email, password) =>
   (await request(app).post("/api/auth/login").send({ email, password })).body
     .token;
+
+const confirmar = (fecha, token = tokenCliente) =>
+  request(app)
+    .post("/api/clientes/mi-clase/confirmar")
+    .set("Authorization", `Bearer ${token}`)
+    .send({ fecha });
 
 const cancelar = (fecha, token = tokenCliente) =>
   request(app)
@@ -147,8 +155,27 @@ test("El recordatorio explica cómo cancelar y la regla de 6 horas", async () =>
   assert.match(recordatorio.mensaje, /WhatsApp/);
   // Clase del martes 10/11 a las 18:00: se cancela sin perderla hasta las 12:00.
   assert.match(recordatorio.mensaje, /hasta el martes 10\/11 a las 12:00/);
-  assert.match(recordatorio.mensaje, /al menos 6 horas de anticipación/);
-  assert.match(recordatorio.mensaje, /pierdes la clase y se descuenta de tu plan/);
+  assert.match(recordatorio.mensaje, /al menos 6 horas hábiles de anticipación/);
+  assert.match(recordatorio.mensaje, /ya no se puede cancelar/);
+  assert.match(recordatorio.mensaje, /se considera realizada y se descuenta de tu plan/);
+  assert.match(recordatorio.mensaje, /se dará por confirmada de igual manera/);
+});
+
+test("El cliente confirma su próxima clase y Mi cuenta lo muestra", async () => {
+  assert.equal((await panel()).body.proximaClase.confirmada, false);
+
+  const res = await confirmar("2026-11-10");
+  assert.equal(res.status, 200);
+
+  const recordatorio = await Recordatorio.findOne({
+    where: { titulo: "Recordatorio de clase - 2026-11-10" },
+  });
+  assert.ok(recordatorio.confirmadaEn);
+  assert.equal((await panel()).body.proximaClase.confirmada, true);
+
+  assert.equal((await confirmar("2026-11-17")).status, 409);
+  assert.equal((await confirmar("10-11-2026")).status, 400);
+  assert.equal((await confirmar("2026-11-10", tokenAdmin)).status, 403);
 });
 
 test("Cancelar con 6 horas o más deja la clase justificada y anula su recordatorio", async () => {
@@ -187,27 +214,40 @@ test("Un administrador no usa la cancelación del cliente", async () => {
   assert.equal((await cancelar("2026-11-10", tokenAdmin)).status, 403);
 });
 
-test("Cancelar con menos de 6 horas deja la clase ausente: se pierde", async () => {
+test("Fuera del plazo de 6 horas hábiles ya no se puede cancelar", async () => {
   mock.timers.setTime(local(2026, 11, 17, 14).getTime());
   // La sesión anterior venció al adelantar el reloj una semana.
   tokenCliente = await login("ana@prueba.cl", "Ana1234567");
 
   const res = await cancelar("2026-11-17");
 
-  assert.equal(res.status, 200);
-  assert.equal(res.body.estado, "Ausente");
-  assert.equal(res.body.aTiempo, false);
+  assert.equal(res.status, 409);
+  assert.match(res.body.mensaje, /venció el martes 17\/11 a las 12:00/);
+  assert.match(res.body.mensaje, /se considera realizada/);
 
   const asistencia = await Asistencia.findOne({
     where: { asignacionId, fecha: "2026-11-17" },
   });
-  assert.equal(asistencia.estado, "Ausente");
-  assert.match(asistencia.observaciones, /se pierde/);
+  assert.equal(asistencia, null);
 
-  // La clase perdida descuenta una sesión; la cancelada a tiempo, no.
+  // La cancelada a tiempo no descuenta sesiones.
   const { asignacion } = (await panel()).body;
-  assert.equal(asignacion.sesionesUtilizadas, 1);
-  assert.equal(asignacion.sesionesRestantes, 7);
+  assert.equal(asignacion.sesionesUtilizadas, 0);
+  assert.equal(asignacion.sesionesRestantes, 8);
+});
+
+test("El plazo cuenta solo las horas en que el local está abierto", () => {
+  const plazo = (anio, mes, dia, hora, minuto = 0) =>
+    limiteDeCancelacion(local(anio, mes, dia, hora, minuto)).getTime();
+
+  // Martes 18:00: el local abre a las 6:00, así que vence a las 12:00.
+  assert.equal(plazo(2026, 11, 10, 18), local(2026, 11, 10, 12).getTime());
+  // Martes 8:00: 2 horas del martes y 4 del lunes (cierra a las 22:00).
+  assert.equal(plazo(2026, 11, 10, 8), local(2026, 11, 9, 18).getTime());
+  // Lunes 7:00: 1 hora del lunes y 5 del domingo (abre de 9:00 a 14:00).
+  assert.equal(plazo(2026, 11, 9, 7), local(2026, 11, 8, 9).getTime());
+  // Domingo 9:00: las 5 horas del sábado y 1 del viernes.
+  assert.equal(plazo(2026, 11, 15, 9), local(2026, 11, 13, 21).getTime());
 });
 
 test("No se envía el recordatorio de una clase ya cancelada", async () => {

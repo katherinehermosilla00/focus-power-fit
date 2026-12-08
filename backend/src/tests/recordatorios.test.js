@@ -102,7 +102,11 @@ test("Envía el recordatorio 24 horas antes y registra el resultado", async () =
 
   assert.equal(resultado.enviados, 1);
   assert.equal(enviados[0].to, "ana@prueba.cl");
-  assert.match(enviados[0].subject, /2026-11-10/);
+  assert.match(enviados[0].subject, /^Tu clase del martes 10\/11 a las 18:00/);
+  assert.match(enviados[0].html, /Confirmar mi clase/);
+  assert.match(enviados[0].html, /Cancelar mi clase/);
+  assert.match(enviados[0].text, /se dará por confirmada de igual manera/);
+  assert.match(enviados[0].text, /\/mi-cuenta\//);
   assert.match(enviados[0].html, /18:00/);
   assert.ok(!enviados[0].html.includes("<b>"));
 

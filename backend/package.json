@@ -8,6 +8,8 @@
     "dev": "nodemon src/index.js",
     "test": "node --import ./src/tests/preparar-entorno.js --test",
     "migrar:seguridad": "node src/scripts/migrarSeguridad.js",
+    "migrar:pagos": "node src/scripts/migrarPagosSinCliente.js",
+    "migrar:confirmaciones": "node src/scripts/migrarConfirmaciones.js",
     "unir:duplicados": "node src/scripts/unirDuplicados.js",
     "respaldo:crear": "node src/scripts/respaldos.js crear",
     "respaldo:probar": "node src/scripts/respaldos.js probar",

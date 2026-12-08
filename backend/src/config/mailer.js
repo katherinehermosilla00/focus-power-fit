@@ -40,12 +40,12 @@ const CABECERAS = {
   "Content-Language": "es-CL",
 };
 
-export const enviarCorreo = async ({ to, subject, html }) => {
+export const enviarCorreo = async ({ to, subject, html, text }) => {
   return transporter.sendMail({
     from: process.env.EMAIL_FROM,
     to,
     subject,
-    text: htmlATexto(html),
+    text: text ?? htmlATexto(html),
     html,
     headers: CABECERAS,
     xMailer: "Focus Power Fit",

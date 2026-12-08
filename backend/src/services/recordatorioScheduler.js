@@ -5,7 +5,11 @@ import Cliente from "../models/cliente.js";
 import Horario from "../models/horario.js";
 import Profesor from "../models/profesor.js";
 import Recordatorio from "../models/recordatorio.js";
+import Usuario from "../models/Usuario.js";
 import { enviarCorreo } from "../config/mailer.js";
+import { plantillaCorreo, urlSitio } from "../utils/plantillaCorreo.js";
+import { TITULO_INVITACION } from "../utils/invitaciones.js";
+import { buscarPorCorreo } from "../utils/validaciones.js";
 import {
   DIAS_SEMANA,
   HORAS_MINIMAS_CANCELACION,
@@ -18,15 +22,28 @@ import {
 } from "../utils/clases.js";
 
 const INTERVALO_MS = 60_000;
-const HORAS_ANTICIPACION_MS = 24 * 60 * 60 * 1000;
+// Invitaciones a crear la cuenta que salen como máximo en cada vuelta (cada
+// 10 minutos con la tarea programada): así un envío masivo no supera el límite
+// de correos por hora del servidor de correo.
+const MAX_INVITACIONES_POR_VUELTA = 50;
+const DIA_MS = 24 * 60 * 60 * 1000;
+// Tiempo mínimo que el cliente tiene para responder antes de que venza el
+// plazo para cancelar.
+const MARGEN_RESPUESTA_MS = HORAS_MINIMAS_CANCELACION * 60 * 60 * 1000;
 
-const escaparHtml = (valor) =>
-  String(valor)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+// El aviso sale 24 horas antes de la clase. Si a esa hora quedan menos de 6
+// horas para que venza el plazo para cancelar (clases del domingo o del lunes
+// temprano, porque el fin de semana el local abre menos horas), sale 48 horas
+// antes.
+export function fechaEnvioRecordatorio(inicioClase) {
+  const unDiaAntes = new Date(inicioClase.getTime() - DIA_MS);
+  const plazo = limiteDeCancelacion(inicioClase);
+
+  return plazo.getTime() - unDiaAntes.getTime() >= MARGEN_RESPUESTA_MS
+    ? unDiaAntes
+    : new Date(inicioClase.getTime() - 2 * DIA_MS);
+}
+
 
 async function programarRecordatoriosClases(ahora) {
   const asignaciones = await Asignacion.findAll({
@@ -80,20 +97,18 @@ async function programarRecordatoriosClases(ahora) {
       );
       if (inicioClase <= ahora || inicioClase.getTime() >= limite) continue;
 
-      const fechaEnvio = new Date(
-        inicioClase.getTime() - HORAS_ANTICIPACION_MS
-      );
+      const fechaEnvio = fechaEnvioRecordatorio(inicioClase);
       const titulo = `${PREFIJO_CLASE}${fechaClaseTexto}`;
-      const horaClase = asignacion.horario.horaInicio.slice(0, 5);
       const profesor = asignacion.horario.profesor?.nombre;
       const mensaje = [
         `Hola ${asignacion.cliente.nombre},`,
-        `te recordamos tu clase del ${asignacion.horario.diaSemana} ${fechaClaseTexto} a las ${horaClase}.`,
+        `Te recordamos tu clase del ${mostrarDiaHora(inicioClase)}.`,
         profesor ? `Tu profesor será ${profesor}.` : "",
-        `Si no puedes asistir, cancela tu clase desde Mi cuenta o avisa por WhatsApp al ${WHATSAPP_GIMNASIO} hasta el ${mostrarDiaHora(limiteDeCancelacion(inicioClase))}, es decir, con al menos ${HORAS_MINIMAS_CANCELACION} horas de anticipación. Si cancelas después o no asistes, pierdes la clase y se descuenta de tu plan.`,
+        `Confirma tu asistencia desde Mi cuenta. Si no puedes asistir, cancela tu clase desde Mi cuenta o avisa por WhatsApp al ${WHATSAPP_GIMNASIO} hasta el ${mostrarDiaHora(limiteDeCancelacion(inicioClase))}, es decir, con al menos ${HORAS_MINIMAS_CANCELACION} horas hábiles de anticipación (solo cuentan las horas en que el local está abierto).`,
+        "Si no confirmas ni cancelas antes de ese plazo, tu clase se dará por confirmada de igual manera. Después del plazo ya no se puede cancelar: si no asistes, la sesión se considera realizada y se descuenta de tu plan.",
       ]
         .filter(Boolean)
-        .join(" ");
+        .join("\n");
 
       const [, creado] = await Recordatorio.findOrCreate({
         where: {
@@ -118,6 +133,9 @@ async function programarRecordatoriosClases(ahora) {
 
   return creados;
 }
+
+const esInvitacion = (recordatorio) =>
+  recordatorio.tipo === "Otro" && recordatorio.titulo === TITULO_INVITACION;
 
 const esRecordatorioDeClase = (recordatorio) =>
   recordatorio.tipo === "Clase" &&
@@ -177,6 +195,87 @@ async function claseSigueVigente(recordatorio, inicioClase) {
   return cancelada === 0;
 }
 
+// Asunto y diseño del aviso. El título guardado no cambia: identifica la fecha
+// de la clase (claseSigueVigente lo lee).
+function correoRecordatorio(recordatorio, inicioClase) {
+  // Cada línea del mensaje es un párrafo (los avisos antiguos son una sola).
+  const parrafos = String(recordatorio.mensaje).split("\n").filter(Boolean);
+
+  if (esInvitacion(recordatorio)) {
+    return {
+      subject: recordatorio.titulo,
+      ...plantillaCorreo({
+        etiqueta: "Bienvenido a Focus Power Fit",
+        titulo: "Activa tu cuenta",
+        parrafos,
+        boton: { texto: "Crear mi cuenta", url: `${urlSitio()}/registro/` },
+        notas: ["Usa este mismo correo al crear tu cuenta. Si ya la creaste, ignora este mensaje."],
+      }),
+    };
+  }
+
+  if (!esRecordatorioDeClase(recordatorio)) {
+    return {
+      subject: recordatorio.titulo,
+      ...plantillaCorreo({ titulo: recordatorio.titulo, parrafos }),
+    };
+  }
+
+  const cuando = mostrarDiaHora(inicioClase);
+
+  return {
+    subject: `Tu clase del ${cuando} - Focus Power Fit`,
+    ...plantillaCorreo({
+      etiqueta: "Recordatorio de clase",
+      titulo: "Te esperamos en tu clase",
+      parrafos,
+      detalles: [["Cuándo", cuando]],
+      boton: [
+        { texto: "Confirmar mi clase", url: `${urlSitio()}/mi-cuenta/` },
+        { texto: "Cancelar mi clase", url: `${urlSitio()}/mi-cuenta/` },
+      ],
+      notas: ["Para confirmar o cancelar tu clase, inicia sesión con este mismo correo."],
+    }),
+  };
+}
+
+// Hora de la clase de un recordatorio: su fecha está en el título y el aviso
+// salió 24 o 48 horas antes. Para los demás tipos no se usa.
+function inicioDeClase(recordatorio) {
+  const envio = new Date(recordatorio.fechaEnvio).getTime();
+  const fechaClase = String(recordatorio.titulo).slice(
+    PREFIJO_CLASE.length,
+    PREFIJO_CLASE.length + 10
+  );
+
+  for (const dias of [1, 2]) {
+    const inicio = new Date(envio + dias * DIA_MS);
+    if (obtenerFechaLocal(inicio) === fechaClase) return inicio;
+  }
+
+  return new Date(envio + DIA_MS);
+}
+
+async function avisoYaEnviado(recordatorio, inicioClase) {
+  if (!esRecordatorioDeClase(recordatorio)) return false;
+
+  const enviados = await Recordatorio.count({
+    where: {
+      id: { [Op.ne]: recordatorio.id },
+      clienteId: recordatorio.clienteId,
+      tipo: "Clase",
+      titulo: recordatorio.titulo,
+      estado: "Enviado",
+      fechaEnvio: [
+        new Date(inicioClase.getTime() - DIA_MS),
+        new Date(inicioClase.getTime() - 2 * DIA_MS),
+      ],
+    },
+  });
+
+  return enviados > 0;
+}
+
 async function enviarPendientes(ahora, enviar) {
   const recordatorios = await Recordatorio.findAll({
     where: {
@@ -194,15 +293,37 @@ async function enviarPendientes(ahora, enviar) {
   });
 
   let enviados = 0;
+  let invitaciones = 0;
   for (const recordatorio of recordatorios) {
     try {
-      const inicioClase = new Date(
-        new Date(recordatorio.fechaEnvio).getTime() + HORAS_ANTICIPACION_MS
-      );
+      if (esInvitacion(recordatorio)) {
+        // Las que pasan del máximo quedan para la próxima vuelta.
+        if (invitaciones >= MAX_INVITACIONES_POR_VUELTA) continue;
+
+        // El cliente pudo crear su cuenta mientras la invitación esperaba.
+        if (
+          recordatorio.cliente?.email &&
+          (await buscarPorCorreo(Usuario, recordatorio.cliente.email, { attributes: ["id", "email"] }))
+        ) {
+          await recordatorio.update({ estado: "Cancelado" });
+          continue;
+        }
+
+        invitaciones += 1;
+      }
+
+      const inicioClase = inicioDeClase(recordatorio);
 
       // Si la clase ya ocurrió (por ejemplo, porque el servidor estuvo
       // apagado), el aviso llegaría tarde: se cancela sin enviarlo.
       if (esRecordatorioDeClase(recordatorio) && inicioClase <= ahora) {
+        await recordatorio.update({ estado: "Cancelado" });
+        continue;
+      }
+
+      // Un aviso programado antes con otra anticipación (24 en vez de 48
+      // horas) no se manda si el de esa misma clase ya salió.
+      if (await avisoYaEnviado(recordatorio, inicioClase)) {
         await recordatorio.update({ estado: "Cancelado" });
         continue;
       }
@@ -219,8 +340,7 @@ async function enviarPendientes(ahora, enviar) {
 
       await enviar({
         to: recordatorio.cliente.email,
-        subject: recordatorio.titulo,
-        html: `<p>${escaparHtml(recordatorio.mensaje)}</p>`,
+        ...correoRecordatorio(recordatorio, inicioClase),
       });
       await recordatorio.update({ estado: "Enviado" });
       enviados += 1;

@@ -10,6 +10,7 @@ import { useAuth } from "../../auth/AuthContext";
 
 import Link from "next/link";
 import { useCerrarSolo } from "../../components/useCerrarSolo";
+import { registrarError } from "../../components/registrarError";
 
 type Cliente = {
 
@@ -109,6 +110,39 @@ function horaCorta(hora: string) {
 
 }
 
+const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+// Profesor, día y hora de la clase: el administrador los elige directamente.
+type Agenda = { profesorId: string; diaSemana: string; horaInicio: string; horaFin: string };
+
+const AGENDA_VACIA: Agenda = { profesorId: "", diaSemana: "", horaInicio: "", horaFin: "" };
+
+function agendaDe(horario: Horario | null): Agenda {
+  if (!horario) return AGENDA_VACIA;
+  return {
+    profesorId: horario.profesor ? String(horario.profesor.id) : "",
+    diaSemana: horario.diaSemana,
+    horaInicio: horaCorta(horario.horaInicio),
+    horaFin: horaCorta(horario.horaFin),
+  };
+}
+
+function problemaAgenda(agenda: Agenda) {
+  if (!agenda.profesorId || !agenda.diaSemana || !agenda.horaInicio || !agenda.horaFin) {
+    return "Selecciona profesor, día, hora de inicio y hora de término.";
+  }
+  if (agenda.horaFin <= agenda.horaInicio) {
+    return "La hora de término debe ser posterior a la de inicio.";
+  }
+  return "";
+}
+
+// Las clases duran una hora: al elegir el inicio se propone el término.
+function unaHoraDespues(hora: string) {
+  const [h, m] = hora.split(":").map(Number);
+  return `${String(Math.min(h + 1, 23)).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
 type EstadoAsignacion = Asignacion["estado"];
 
 // Cambios de estado disponibles desde cada estado.
@@ -136,6 +170,8 @@ export default function AsignacionesPage() {
 
   const [horarios, setHorarios] = useState<Horario[]>([]);
 
+  const [profesores, setProfesores] = useState<Profesor[]>([]);
+
   const [asignaciones, setAsignaciones] = useState<Asignacion[]>([]);
 
   const [clienteId, setClienteId] = useState("");
@@ -144,7 +180,9 @@ export default function AsignacionesPage() {
 
   const [planId, setPlanId] = useState("");
 
-  const [horarioId, setHorarioId] = useState("");
+  const [agenda, setAgenda] = useState<Agenda>(AGENDA_VACIA);
+
+  const [editando, setEditando] = useState<{ asignacion: Asignacion; agenda: Agenda } | null>(null);
 
   const [fechaInicio, setFechaInicio] = useState("");
 
@@ -198,7 +236,7 @@ export default function AsignacionesPage() {
 
       const config = { headers: { Authorization: `Bearer ${token}` } };
 
-      const [clientesRes, planesRes, horariosRes, asignacionesRes] =
+      const [clientesRes, planesRes, horariosRes, asignacionesRes, profesoresRes] =
 
         await Promise.all([
 
@@ -210,6 +248,8 @@ export default function AsignacionesPage() {
 
           axios.get<Asignacion[]>(`${API_BASE}/asignaciones`, config),
 
+          axios.get<Profesor[]>(`${API_BASE}/profesores`, config),
+
         ]);
 
       setClientes(clientesRes.data);
@@ -220,11 +260,13 @@ export default function AsignacionesPage() {
 
       setAsignaciones(asignacionesRes.data);
 
+      setProfesores(profesoresRes.data);
+
       setErrorCarga("");
 
     } catch (error) {
 
-      console.error("Error al cargar datos de asignaciones:", error);
+      registrarError("Error al cargar datos de asignaciones:", error);
 
       setErrorCarga(mensajeError(error, "No se pudieron cargar los datos."));
 
@@ -236,16 +278,19 @@ export default function AsignacionesPage() {
 
   }, [token]);
 
-  // Tras crear o cambiar una asignación solo cambia esa lista: no hace falta
-  // volver a descargar clientes, planes y horarios.
+  // Tras crear o cambiar una asignación cambian las asignaciones y, si se creó
+  // una clase nueva, los horarios: no hace falta volver a descargar el resto.
   const recargarAsignaciones = useCallback(async () => {
     if (!token) return;
 
-    const respuesta = await axios.get<Asignacion[]>(`${API_BASE}/asignaciones`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const config = { headers: { Authorization: `Bearer ${token}` } };
+    const [asignacionesRes, horariosRes] = await Promise.all([
+      axios.get<Asignacion[]>(`${API_BASE}/asignaciones`, config),
+      axios.get<Horario[]>(`${API_BASE}/horarios`, config),
+    ]);
 
-    setAsignaciones(respuesta.data);
+    setAsignaciones(asignacionesRes.data);
+    setHorarios(horariosRes.data);
   }, [token]);
 
   const reintentarCarga = () => {
@@ -285,9 +330,6 @@ export default function AsignacionesPage() {
   );
 
   const planSeleccionado = planesActivos.find((plan) => String(plan.id) === planId);
-  const horariosCompatibles = horariosActivos.filter(
-    (horario) => !planSeleccionado?.modalidad || horario.modalidad === planSeleccionado.modalidad
-  );
 
   // Un plan congelado sigue siendo el plan del cliente y conserva su cupo.
   const clientesConAsignacionActiva = useMemo(
@@ -377,31 +419,19 @@ export default function AsignacionesPage() {
       return;
     }
 
-    if (!clienteId || !planId || !horarioId || !fechaInicio) {
-      setErrorFormulario("Selecciona cliente, plan, horario y fecha de inicio.");
+    if (!clienteId || !planId || !fechaInicio) {
+      setErrorFormulario("Selecciona cliente, plan y fecha de inicio.");
+      return;
+    }
+
+    const problema = problemaAgenda(agenda);
+    if (problema) {
+      setErrorFormulario(problema);
       return;
     }
 
     if (fechaTermino && fechaTermino < fechaInicio) {
       setErrorFormulario("La fecha de término no puede ser anterior al inicio.");
-      return;
-    }
-
-    const planSeleccionado = planesActivos.find((plan) => String(plan.id) === planId);
-    const horarioSeleccionado = horariosActivos.find((horario) => String(horario.id) === horarioId);
-
-    if (!planSeleccionado || !horarioSeleccionado) {
-      setErrorFormulario("Selecciona un plan y un horario activos.");
-      return;
-    }
-
-    if (planSeleccionado.modalidad && planSeleccionado.modalidad !== horarioSeleccionado.modalidad) {
-      setErrorFormulario("El plan y el horario deben tener la misma modalidad.");
-      return;
-    }
-
-    if (!horarioSeleccionado.profesor) {
-      setErrorFormulario("El horario seleccionado no tiene profesor asignado.");
       return;
     }
 
@@ -423,7 +453,9 @@ export default function AsignacionesPage() {
 
           planId: Number(planId),
 
-          horarioId: Number(horarioId),
+          ...agenda,
+
+          profesorId: Number(agenda.profesorId),
 
           fechaInicio,
 
@@ -443,7 +475,7 @@ export default function AsignacionesPage() {
 
       setPlanId("");
 
-      setHorarioId("");
+      setAgenda(AGENDA_VACIA);
 
       setFechaInicio("");
 
@@ -457,7 +489,7 @@ export default function AsignacionesPage() {
 
     } catch (error) {
 
-      console.error("Error al crear asignación:", error);
+      registrarError("Error al crear asignación:", error);
 
       setErrorFormulario(
 
@@ -502,13 +534,150 @@ export default function AsignacionesPage() {
       await recargarAsignaciones();
       setMensajeListado(`Asignación de ${cliente}: ${nuevoEstado.toLowerCase()}.`);
     } catch (error) {
-      console.error("Error al cambiar el estado de la asignación:", error);
+      registrarError("Error al cambiar el estado de la asignación:", error);
       setErrorListado(
         mensajeError(error, "No se pudo cambiar el estado de la asignación.")
       );
     } finally {
       setProcesandoId(null);
     }
+  };
+
+  // Cliente que ya no va o se dio de baja: se elimina por completo.
+  const eliminarCliente = async (asignacion: Asignacion) => {
+    if (!token || procesandoId !== null) return;
+
+    const cliente = asignacion.cliente?.nombre ?? "este cliente";
+    if (!window.confirm(`¿Eliminar a ${cliente} por completo? Se borrarán su ficha, su cuenta, sus asignaciones, asistencias, recordatorios y contratos, y las clases que eran solo suyas. Los pagos se conservan sin sus datos. No se puede deshacer.`)) return;
+
+    setProcesandoId(asignacion.id);
+    setMensajeListado("");
+    setErrorListado("");
+
+    try {
+      await axios.delete(`${API_BASE}/clientes/${asignacion.clienteId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (editando?.asignacion.clienteId === asignacion.clienteId) setEditando(null);
+      await cargarDatos();
+      setMensajeListado(`${cliente} fue eliminado por completo. Sus pagos se conservan.`);
+    } catch (error) {
+      registrarError("Error al eliminar cliente:", error);
+      setErrorListado(mensajeError(error, "No se pudo eliminar el cliente."));
+    } finally {
+      setProcesandoId(null);
+    }
+  };
+
+  const guardarCambioAgenda = async (evento: FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+    if (!token || !editando || procesandoId !== null) return;
+
+    const { asignacion, agenda: nueva } = editando;
+    const problema = problemaAgenda(nueva);
+    if (problema) {
+      setErrorListado(problema);
+      return;
+    }
+
+    const cliente = asignacion.cliente?.nombre ?? "este cliente";
+    setProcesandoId(asignacion.id);
+    setMensajeListado("");
+    setErrorListado("");
+
+    try {
+      await axios.put(
+        `${API_BASE}/asignaciones/${asignacion.id}`,
+        { ...nueva, profesorId: Number(nueva.profesorId) },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      await recargarAsignaciones();
+      setEditando(null);
+      const profesor = profesores.find((p) => String(p.id) === nueva.profesorId)?.nombre ?? "el profesor";
+      setMensajeListado(
+        `${cliente} ahora tiene clase con ${profesor} el ${nueva.diaSemana.toLowerCase()} a las ${nueva.horaInicio}. Sus próximos recordatorios llevarán estos datos.`
+      );
+    } catch (error) {
+      registrarError("Error al cambiar profesor u horario:", error);
+      setErrorListado(mensajeError(error, "No se pudo cambiar el profesor u horario."));
+    } finally {
+      setProcesandoId(null);
+    }
+  };
+
+  // Campos de profesor, día y hora, usados al crear y al cambiar una asignación.
+  const camposAgenda = (
+    valor: Agenda,
+    cambiar: (agenda: Agenda) => void,
+    id: string,
+    modalidad?: Plan["modalidad"]
+  ) => {
+    const clasesDelProfesor = horariosActivos.filter(
+      (h) => String(h.profesor?.id ?? "") === valor.profesorId && (!modalidad || h.modalidad === modalidad)
+    );
+
+    return (
+      <>
+        <div className="asig-field">
+          <label htmlFor={`${id}-profesor`}>Profesor</label>
+          <select id={`${id}-profesor`} required value={valor.profesorId}
+            disabled={cargandoDatos || profesores.length === 0}
+            onChange={(e) => cambiar({ ...valor, profesorId: e.target.value })}>
+            <option value="">Seleccionar profesor</option>
+            {profesores.map((p) => <option key={p.id} value={p.id}>
+              {p.nombre}{p.especialidad ? ` — ${p.especialidad}` : ""}
+            </option>)}
+          </select>
+          {!cargandoDatos && profesores.length === 0 && (
+            <small>
+              No hay profesores registrados. Agrégalos en{" "}
+              <Link href="/admin/profesores">Gestión de profesores</Link>.
+            </small>
+          )}
+        </div>
+        {clasesDelProfesor.length > 0 && (
+          <div className="asig-field">
+            <label htmlFor={`${id}-clase`}>Clases que ya tiene este profesor (opcional)</label>
+            <select id={`${id}-clase`} value=""
+              onChange={(e) => {
+                const clase = clasesDelProfesor.find((h) => String(h.id) === e.target.value);
+                if (clase) cambiar(agendaDe(clase));
+              }}>
+              <option value="">Elegir una para completar día y hora</option>
+              {clasesDelProfesor.map((h) => <option key={h.id} value={h.id}>
+                {h.diaSemana}, {horaCorta(h.horaInicio)}–{horaCorta(h.horaFin)} · {h.modalidad}
+              </option>)}
+            </select>
+          </div>
+        )}
+        <div className="asig-field">
+          <label htmlFor={`${id}-dia`}>Día</label>
+          <select id={`${id}-dia`} required value={valor.diaSemana}
+            onChange={(e) => cambiar({ ...valor, diaSemana: e.target.value })}>
+            <option value="">Seleccionar día</option>
+            {DIAS.map((dia) => <option key={dia} value={dia}>{dia}</option>)}
+          </select>
+        </div>
+        <div className="asig-date-grid">
+          <div className="asig-field">
+            <label htmlFor={`${id}-inicio`}>Hora de inicio</label>
+            <input id={`${id}-inicio`} type="time" required value={valor.horaInicio}
+              onChange={(e) => cambiar({
+                ...valor,
+                horaInicio: e.target.value,
+                horaFin: !valor.horaFin && e.target.value ? unaHoraDespues(e.target.value) : valor.horaFin,
+              })} />
+          </div>
+          <div className="asig-field">
+            <label htmlFor={`${id}-fin`}>Hora de término</label>
+            <input id={`${id}-fin`} type="time" required min={valor.horaInicio || undefined} value={valor.horaFin}
+              onChange={(e) => cambiar({ ...valor, horaFin: e.target.value })} />
+          </div>
+        </div>
+      </>
+    );
   };
 
   if (cargando) {
@@ -545,7 +714,7 @@ export default function AsignacionesPage() {
         <div>
           <p className="asig-eyebrow">PANEL ADMINISTRATIVO / ASIGNACIONES</p>
           <h1>Gestión de <span>Asignaciones</span></h1>
-          <p className="asig-subtitle">Vincula clientes con planes y horarios, y consulta sus asignaciones.</p>
+          <p className="asig-subtitle">Asigna a cada cliente su plan, su profesor y el día y la hora de su clase.</p>
         </div>
         <Link href="/admin" className="asig-back">Volver al panel</Link>
       </header>
@@ -574,7 +743,7 @@ export default function AsignacionesPage() {
       <div className="asig-layout">
         <section className="asig-panel">
           <p className="asig-eyebrow">FORMULARIO</p><h2>Nueva asignación</h2>
-          <p className="asig-muted">Selecciona un cliente, plan y horario. El profesor se determina según el horario.</p>
+          <p className="asig-muted">Elige el cliente, su plan y con qué profesor, qué día y a qué hora entrena. Si el profesor no tiene esa clase, se crea sola.</p>
           <form className="asig-form" onSubmit={guardarAsignacion}>
             <div className="asig-field">
               <label htmlFor="busqueda-rut-cliente">Buscar cliente por RUT</label>
@@ -594,37 +763,14 @@ export default function AsignacionesPage() {
             <div className="asig-field">
               <label htmlFor="plan">Plan activo</label>
               <select id="plan" required value={planId} disabled={cargandoDatos || planesActivos.length === 0}
-                onChange={(e) => { setPlanId(e.target.value); setHorarioId(""); }}>
+                onChange={(e) => setPlanId(e.target.value)}>
                 <option value="">Seleccionar plan</option>
                 {planesActivos.map((p) => <option key={p.id} value={p.id}>
                   {p.nombre}{p.modalidad ? ` — ${p.modalidad}` : ""}{p.duracionMeses ? ` — ${p.duracionMeses} meses` : ""}
                 </option>)}
               </select>
             </div>
-            <div className="asig-field">
-              <label htmlFor="horario">Horario y profesor</label>
-              <select id="horario" required value={horarioId} disabled={cargandoDatos || horariosCompatibles.length === 0}
-                onChange={(e) => setHorarioId(e.target.value)}>
-                <option value="">Seleccionar horario</option>
-                {horariosCompatibles.map((h) => <option key={h.id} value={h.id}>
-                  {h.diaSemana}, {horaCorta(h.horaInicio)}–{horaCorta(h.horaFin)} · {h.profesor?.nombre ?? "Profesor no disponible"} · {h.modalidad}
-                </option>)}
-              </select>
-              {!cargandoDatos && horariosActivos.length === 0 && (
-                <small>
-                  No hay horarios activos. Crea o activa uno en{" "}
-                  <Link href="/admin/horarios">Gestión de horarios</Link>{" "}
-                  para poder asignar profesor y horario al cliente.
-                </small>
-              )}
-              {!cargandoDatos && horariosActivos.length > 0 && horariosCompatibles.length === 0 && (
-                <small>
-                  No hay horarios {planSeleccionado?.modalidad === "Compartido" ? "compartidos (dupla)" : "individuales"} activos
-                  para este plan. Crea uno en{" "}
-                  <Link href="/admin/horarios">Gestión de horarios</Link>.
-                </small>
-              )}
-            </div>
+            {camposAgenda(agenda, setAgenda, "nueva", planSeleccionado?.modalidad)}
             <div className="asig-date-grid">
               <div className="asig-field">
                 <label htmlFor="fechaInicio">Fecha de inicio</label>
@@ -670,6 +816,29 @@ export default function AsignacionesPage() {
           </div>
           {mensajeListado && <div className="asig-alert asig-success" role="status">{mensajeListado}</div>}
           {errorListado && <div className="asig-alert asig-error" role="alert">{errorListado}</div>}
+          {editando && (
+            <form className="asig-form asig-editor" onSubmit={guardarCambioAgenda}>
+              <h3>Cambiar profesor u horario de {editando.asignacion.cliente?.nombre ?? "este cliente"}</h3>
+              <p className="asig-muted">
+                Los recordatorios pendientes se vuelven a generar con el nuevo profesor, día y hora.
+              </p>
+              {camposAgenda(
+                editando.agenda,
+                (nueva) => setEditando({ ...editando, agenda: nueva }),
+                "cambio",
+                editando.asignacion.plan?.modalidad
+              )}
+              <div className="asig-acciones">
+                <button type="submit" className="asig-button asig-button-primary" disabled={procesandoId !== null}>
+                  {procesandoId === editando.asignacion.id ? "Guardando..." : "Guardar cambio"}
+                </button>
+                <button type="button" className="asig-button asig-button-outline" disabled={procesandoId !== null}
+                  onClick={() => setEditando(null)}>
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          )}
           {cargandoDatos ? <p className="asig-empty">Cargando asignaciones...</p> : asignacionesFiltradas.length === 0 ? (
             <p className="asig-empty">{asignaciones.length === 0 ? "Todavía no hay asignaciones." : "No hay resultados para los filtros seleccionados."}</p>
           ) : (
@@ -699,6 +868,29 @@ export default function AsignacionesPage() {
                                 {procesandoId === a.id ? "..." : accion.texto}
                               </button>
                             ))}
+                            {a.estado !== "Finalizada" && (
+                              <button
+                                type="button"
+                                className="asig-button asig-button-outline asig-button-small"
+                                disabled={procesandoId !== null}
+                                aria-label={`Cambiar profesor u horario de ${a.cliente?.nombre ?? "este cliente"}`}
+                                onClick={() => {
+                                  setErrorListado("");
+                                  setEditando({ asignacion: a, agenda: agendaDe(a.horario) });
+                                }}
+                              >
+                                Cambiar profesor u horario
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="asig-button asig-button-danger asig-button-small"
+                              disabled={procesandoId !== null}
+                              aria-label={`Eliminar por completo a ${a.cliente?.nombre ?? "este cliente"}`}
+                              onClick={() => void eliminarCliente(a)}
+                            >
+                              Eliminar
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -758,7 +950,11 @@ export default function AsignacionesPage() {
         .asig-table-scroll { overflow-x: auto; width: 100%; }
         .asig-table { border-collapse: collapse; width: 100%; min-width: 820px; text-align: left; }
         .asig-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
+        .asig-editor { margin: 0 0 20px; padding: 18px; border: 1px solid #a32c32; border-radius: 12px; }
+        .asig-editor h3 { margin: 0; font-size: 16px; font-weight: 700; color: #fff; }
         .asig-button-small { padding: 6px 10px; font-size: 12px; }
+        .asig-button-danger { background: #000; border-color: #b91c1c; color: #fca5a5; }
+        .asig-button-danger:hover:not(:disabled) { background: #b91c1c; color: #fff; }
         .asig-table th { color: #c9c9c9; font-size: 12px; font-weight: 700; background: #000; padding: 14px 12px; border-bottom: 1px solid #444; }
         .asig-table td { color: #eee; font-size: 13px; padding: 16px 12px; border-bottom: 1px solid #333; vertical-align: middle; }
         .asig-table td strong { display: block; font-weight: 600; color: white; }

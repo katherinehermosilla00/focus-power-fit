@@ -2405,6 +2405,44 @@ body {
 
 /* TARJETAS DE RESUMEN */
 
+.clientes-invitar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 24px;
+  padding: 22px 24px;
+  border: 1px solid var(--clientes-borde);
+  border-left: 4px solid #dc2626;
+  border-radius: 12px;
+  background: #000000;
+}
+
+.clientes-invitar h2 {
+  margin: 4px 0 6px;
+  font-size: 20px;
+  color: #ffffff;
+}
+
+.clientes-invitar p:last-child {
+  margin: 0;
+  max-width: 760px;
+  color: #a3a3a3;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.clientes-invitar button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  .clientes-invitar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 .clientes-resumen {
 
   display: grid;

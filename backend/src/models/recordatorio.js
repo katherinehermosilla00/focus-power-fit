@@ -53,6 +53,13 @@ const Recordatorio = sequelize.define(
       allowNull: false,
       defaultValue: "Pendiente",
     },
+
+    // Recordatorio de clase: cuando el cliente confirmó su asistencia desde
+    // Mi cuenta. Si no confirma ni cancela, la clase se da por confirmada.
+    confirmadaEn: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
   },
   {
     tableName: "recordatorios",

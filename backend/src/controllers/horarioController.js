@@ -3,6 +3,7 @@ import { Op } from "sequelize";
 import Asignacion from "../models/asignacion.js";
 import Horario from "../models/horario.js";
 import Profesor from "../models/profesor.js";
+import { exigirProfesor, exigirSinSolapamiento } from "../services/agenda.js";
 import {
   errorDatos,
   responderError,
@@ -50,33 +51,6 @@ const exigirSinAlumnos = async (horarioId) => {
       409,
       `El horario tiene ${ocupados} alumno(s) activo(s) o congelado(s). Finaliza o cambia sus asignaciones antes de desactivarlo.`
     );
-  }
-};
-
-// Un profesor no puede estar en dos clases activas a la misma hora.
-const exigirSinSolapamiento = async (datos, idActual = null) => {
-  if (datos.estado !== "Activo") return;
-
-  const choque = await Horario.findOne({
-    where: {
-      profesorId: datos.profesorId,
-      diaSemana: datos.diaSemana,
-      estado: "Activo",
-      horaInicio: { [Op.lt]: datos.horaFin },
-      horaFin: { [Op.gt]: datos.horaInicio },
-      ...(idActual ? { id: { [Op.ne]: idActual } } : {}),
-    },
-    attributes: ["id"],
-  });
-
-  if (choque) {
-    throw errorDatos(409, "El profesor ya tiene otra clase activa en ese horario");
-  }
-};
-
-const exigirProfesor = async (profesorId) => {
-  if (!(await Profesor.findByPk(profesorId))) {
-    throw errorDatos(404, "Profesor no encontrado");
   }
 };
 

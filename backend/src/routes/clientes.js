@@ -12,7 +12,12 @@ import {
   obtenerMiDashboard,
   obtenerMiContrato,
   cancelarMiClase,
+  confirmarMiClase,
 } from "../controllers/clienteController.js";
+import {
+  invitarClientes,
+  resumenInvitaciones,
+} from "../controllers/invitacionController.js";
 
 const router = express.Router();
 
@@ -42,6 +47,27 @@ router.post(
   verificarToken,
   verificarRol("cliente"),
   cancelarMiClase
+);
+
+router.post(
+  "/mi-clase/confirmar",
+  verificarToken,
+  verificarRol("cliente"),
+  confirmarMiClase
+);
+
+router.get(
+  "/invitaciones",
+  verificarToken,
+  verificarRol("admin"),
+  resumenInvitaciones
+);
+
+router.post(
+  "/invitaciones",
+  verificarToken,
+  verificarRol("admin"),
+  invitarClientes
 );
 
 router.post(

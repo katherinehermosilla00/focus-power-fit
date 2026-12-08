@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth, avisarSesionRechazada, leerToken } from "../../auth/AuthContext";
 import Toast, { type ToastTipo } from "../../components/Toast";
+import { registrarError } from "../../components/registrarError";
 
 type EstadoCliente = "Activo" | "Inactivo";
 
@@ -53,6 +54,12 @@ type Cliente = {
   plan: string | null;
   estado: EstadoCliente;
   sucursal?: Sucursal | null;
+};
+
+type Invitaciones = {
+  sinCuenta: number;
+  porInvitar: number;
+  diasEntreInvitaciones: number;
 };
 
 const API_CLIENTES = `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001"}/api/clientes`;
@@ -99,6 +106,8 @@ export default function ClientesPage() {
   const [cargandoClientes, setCargandoClientes] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState<Aviso | null>(null);
+  const [invitaciones, setInvitaciones] = useState<Invitaciones | null>(null);
+  const [invitando, setInvitando] = useState(false);
 
   // FORMULARIO
   const [nombre, setNombre] = useState("");
@@ -161,7 +170,7 @@ export default function ClientesPage() {
           setSucursales(respuestaSucursales.data);
         }
       } catch (error) {
-        console.error("Error al cargar datos:", error);
+        registrarError("Error al cargar datos:", error);
 
         if (activo) {
           setAviso({
@@ -178,18 +187,61 @@ export default function ClientesPage() {
 
     void cargarDatos();
 
+    api
+      .get<Invitaciones>(`${API_CLIENTES}/invitaciones`)
+      .then(({ data }) => {
+        if (activo) setInvitaciones(data);
+      })
+      .catch((error) => registrarError("Error al contar clientes sin cuenta:", error));
+
     return () => {
       activo = false;
     };
   }, [cargando, usuario]);
+
+  const cargarInvitaciones = async () => {
+    try {
+      const { data } = await api.get<Invitaciones>(`${API_CLIENTES}/invitaciones`);
+      setInvitaciones(data);
+    } catch (error) {
+      registrarError("Error al contar clientes sin cuenta:", error);
+    }
+  };
+
+  // INVITAR A LOS CLIENTES SIN CUENTA (por ejemplo, los cargados desde Excel)
+  const invitarClientes = async () => {
+    const total = invitaciones?.porInvitar ?? 0;
+    if (total === 0 || invitando) return;
+
+    const confirmado = window.confirm(
+      `Se enviará un correo a ${total} ${total === 1 ? "cliente que aún no crea" : "clientes que aún no crean"} su contraseña, con el botón "Crear mi cuenta". ¿Continuar?`
+    );
+    if (!confirmado) return;
+
+    setInvitando(true);
+    try {
+      const { data } = await api.post<{ mensaje: string }>(`${API_CLIENTES}/invitaciones`);
+      setAviso({ texto: data.mensaje, tipo: "success" });
+      await cargarInvitaciones();
+    } catch (error) {
+      registrarError("Error al invitar clientes:", error);
+      setAviso({
+        texto: mensajeDe(error, "No se pudieron programar las invitaciones."),
+        tipo: "error",
+      });
+    } finally {
+      setInvitando(false);
+    }
+  };
 
   // ACTUALIZAR LISTADO
   const cargarClientes = async () => {
     try {
       const respuesta = await api.get<Cliente[]>(API_CLIENTES);
       setClientes(respuesta.data);
+      void cargarInvitaciones();
     } catch (error) {
-      console.error("Error al cargar clientes:", error);
+      registrarError("Error al cargar clientes:", error);
       setAviso({
         texto: "No se pudo actualizar el listado de clientes.",
         tipo: "error",
@@ -253,7 +305,7 @@ export default function ClientesPage() {
       limpiarFormulario();
       await cargarClientes();
     } catch (error) {
-      console.error("Error al guardar cliente:", error);
+      registrarError("Error al guardar cliente:", error);
       setAviso({
         texto: mensajeDe(error, "Ocurrió un error al guardar el cliente."),
         tipo: "error",
@@ -297,7 +349,7 @@ export default function ClientesPage() {
 
       await cargarClientes();
     } catch (error) {
-      console.error("Error al cambiar estado:", error);
+      registrarError("Error al cambiar estado:", error);
       setAviso({
         texto: mensajeDe(error, "No se pudo cambiar el estado del cliente."),
         tipo: "error",
@@ -308,7 +360,7 @@ export default function ClientesPage() {
   // ELIMINAR CLIENTE
   const eliminarCliente = async (id: number) => {
     const confirmado = window.confirm(
-      "¿Seguro que deseas eliminar este cliente?"
+      "¿Eliminar este cliente por completo? Se borrarán su ficha, su cuenta, sus asignaciones, asistencias, recordatorios y contratos, y las clases que eran solo suyas. Los pagos se conservan sin sus datos. No se puede deshacer."
     );
 
     if (!confirmado) return;
@@ -326,9 +378,9 @@ export default function ClientesPage() {
 
       await cargarClientes();
 
-      setAviso({ texto: "Cliente eliminado correctamente.", tipo: "success" });
+      setAviso({ texto: "Cliente eliminado por completo. Sus pagos se conservan.", tipo: "success" });
     } catch (error) {
-      console.error("Error al eliminar cliente:", error);
+      registrarError("Error al eliminar cliente:", error);
       setAviso({
         texto: mensajeDe(error, "No se pudo eliminar el cliente."),
         tipo: "error",
@@ -446,6 +498,41 @@ export default function ClientesPage() {
           />
         ))}
       </section>
+
+      {/* CLIENTES QUE AÚN NO CREAN SU CONTRASEÑA */}
+      {invitaciones && invitaciones.sinCuenta > 0 && (
+        <section className="clientes-invitar" aria-label="Cuentas por activar">
+          <div>
+            <p className="clientes-etiqueta">CUENTAS POR ACTIVAR</p>
+            <h2>
+              {invitaciones.sinCuenta.toLocaleString("es-CL")}{" "}
+              {invitaciones.sinCuenta === 1
+                ? "cliente aún no crea su contraseña"
+                : "clientes aún no crean su contraseña"}
+            </h2>
+            <p>
+              Tienen ficha y correo (por ejemplo, los cargados desde Excel), pero no cuenta. La
+              invitación les llega con el botón &quot;Crear mi cuenta&quot;; al usar ese mismo correo, su
+              cuenta queda unida a su ficha.
+              {invitaciones.porInvitar < invitaciones.sinCuenta &&
+                ` ${invitaciones.sinCuenta - invitaciones.porInvitar} ya fueron invitados en los últimos ${invitaciones.diasEntreInvitaciones} días.`}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={invitarClientes}
+            disabled={invitando || invitaciones.porInvitar === 0}
+            className="clientes-boton-primario fp-btn fp-btn-primary"
+          >
+            {invitando
+              ? "Programando..."
+              : invitaciones.porInvitar === 0
+                ? "Todos invitados"
+                : `Invitar a activar cuenta (${invitaciones.porInvitar.toLocaleString("es-CL")})`}
+          </button>
+        </section>
+      )}
 
       {/* FORMULARIO Y DIRECTORIO */}
       <section className="clientes-distribucion">
