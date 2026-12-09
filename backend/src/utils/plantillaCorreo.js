@@ -99,9 +99,12 @@ export function plantillaCorreo({
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0a0a0a;">
   <tr><td align="center" style="padding:24px 12px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:12px;">
-      <tr><td align="center" style="background:#000;padding:28px 24px;border-bottom:4px solid ${ROJO};border-radius:12px 12px 0 0;">
-        <a href="${escaparHtml(sitio)}" target="_blank" style="text-decoration:none;">
-          <img src="${escaparHtml(sitio)}/logo-correo.png" width="216" alt="FOCUS POWER FIT" style="display:block;width:216px;max-width:80%;height:auto;border:0;font-family:${FUENTE};font-size:22px;font-weight:bold;letter-spacing:3px;color:#fff;">
+      <!-- La cabecera es una imagen con su propio fondo negro y la línea roja:
+           Gmail en modo oscuro invierte los colores del correo, pero no los de
+           las imágenes, así que el logo se ve igual en cualquier modo. -->
+      <tr><td align="center" style="background:#000;padding:0;border-radius:12px 12px 0 0;">
+        <a href="${escaparHtml(sitio)}" target="_blank" style="text-decoration:none;display:block;">
+          <img src="${escaparHtml(sitio)}/correo-cabecera.png" width="560" alt="FOCUS POWER FIT" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:12px 12px 0 0;font-family:${FUENTE};font-size:22px;font-weight:bold;letter-spacing:3px;color:#fff;">
         </a>
       </td></tr>
       <tr><td style="padding:32px 28px 12px;">

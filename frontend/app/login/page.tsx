@@ -139,9 +139,9 @@ export default function LoginPage() {
           </p>
 
           <p className="login-register">
-            ¿Primera vez aquí?{" "}
-            <Link href="/registro">Crear cuenta</Link>. Si ya eres cliente, usa
-            el correo que registraste en el gimnasio.
+            ¿Ya eres cliente del gimnasio?{" "}
+            <Link href="/activar">Activa tu cuenta</Link>. ¿Primera vez aquí?{" "}
+            <Link href="/registro">Crear cuenta</Link>
           </p>
         </section>
       </div>

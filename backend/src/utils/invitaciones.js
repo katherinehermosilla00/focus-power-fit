@@ -11,5 +11,5 @@ export const mensajeInvitacion = (cliente) =>
   [
     `Hola ${String(cliente.nombres || cliente.nombre || "").trim() || "cliente"},`,
     "Focus Power Fit ya tiene tu ficha en su nueva plataforma. Crea tu contraseña para ver tu plan, tus sesiones y tu contrato, y para confirmar o cancelar tus clases.",
-    "Entra a la página, elige Crear cuenta y usa este mismo correo. Te enviaremos un código para crear tu contraseña.",
+    "Presiona Activar mi cuenta y escribe este mismo correo. Te enviaremos un código y solo tendrás que crear tu contraseña: tus datos ya están cargados.",
   ].join("\n");

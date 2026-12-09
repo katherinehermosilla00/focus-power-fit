@@ -26,6 +26,7 @@ import {
 // backend y no se comparten entre instancias. Es suficiente para una instancia.
 const registrosPendientes = new Map();
 const recuperacionesPendientes = new Map();
+const activacionesPendientes = new Map();
 const ultimoCorreo = new Map();
 
 const VIGENCIA_CODIGO_MS = 10 * 60 * 1000;
@@ -107,7 +108,11 @@ const obtenerVigente = (almacen, email) => {
 const limpiarVencidos = () => {
   const ahora = Date.now();
 
-  for (const almacen of [registrosPendientes, recuperacionesPendientes]) {
+  for (const almacen of [
+    registrosPendientes,
+    recuperacionesPendientes,
+    activacionesPendientes,
+  ]) {
     for (const [email, pendiente] of almacen) {
       if (ahora > pendiente.vence) almacen.delete(email);
     }
@@ -633,9 +638,9 @@ export const solicitarRecuperacion = async (req, res) => {
             ...plantillaCorreo({
               titulo: "Activa tu cuenta",
               parrafos: [
-                "Aún no has activado tu cuenta. Para crear tu contraseña, entra a la página de Focus Power Fit, elige Crear cuenta y usa este mismo correo.",
+                "Aún no has activado tu cuenta. Presiona el botón, escribe este mismo correo y te enviaremos un código para crear tu contraseña.",
               ],
-              boton: { texto: "Crear mi cuenta", url: `${urlSitio()}/registro/` },
+              boton: { texto: "Activar mi cuenta", url: `${urlSitio()}/activar/` },
             }),
           },
           "No se pudo enviar el correo de activación"
@@ -707,6 +712,178 @@ export const restablecerPassword = async (req, res) => {
     return res.status(500).json({
       ok: false,
       mensaje: "No se pudo actualizar la contraseña",
+    });
+  }
+};
+
+// ==========================================
+// ACTIVAR CUENTA
+// ==========================================
+// Para clientes que el gimnasio ya cargó (por ejemplo, desde los Excel) y que
+// todavía no tienen contraseña: solo confirman su correo con un código y crean
+// la contraseña. Sus datos se toman de la ficha, sin volver a pedirlos.
+
+const RESPUESTA_ACTIVACION = {
+  ok: true,
+  mensaje:
+    "Si tu correo está registrado en el gimnasio, te enviamos un código para crear tu contraseña",
+};
+
+export const solicitarActivacion = async (req, res) => {
+  const email = normalizarEmail(req.body?.email);
+
+  if (!emailValido(email)) {
+    return res.status(400).json({
+      ok: false,
+      mensaje: "Ingresa un correo electrónico válido",
+    });
+  }
+
+  try {
+    limpiarVencidos();
+
+    if (puedeEnviarCorreo(email)) {
+      const usuario = await buscarPorCorreo(Usuario, email, {
+        attributes: ["id", "email"],
+      });
+      const ficha = usuario
+        ? null
+        : await buscarPorCorreo(Cliente, email, {
+            attributes: ["id", "email", "estado"],
+          });
+
+      if (usuario) {
+        enviarCorreoSinEsperar(
+          {
+            to: email,
+            subject: "Ya tienes una cuenta - Focus Power Fit",
+            ...plantillaCorreo({
+              titulo: "Ya tienes una cuenta",
+              parrafos: [
+                "Este correo ya tiene una cuenta activa en Focus Power Fit. Inicia sesión o, si no recuerdas tu contraseña, usa la opción para recuperarla.",
+              ],
+              boton: { texto: "Iniciar sesión", url: `${urlSitio()}/login/` },
+            }),
+          },
+          "No se pudo enviar el aviso de cuenta existente"
+        );
+      } else if (ficha?.estado === "Activo") {
+        const codigo = generarCodigo();
+
+        activacionesPendientes.set(email, {
+          clienteId: ficha.id,
+          codigoHash: hashCodigo(codigo),
+          intentos: 0,
+          vence: Date.now() + VIGENCIA_CODIGO_MS,
+        });
+
+        enviarCorreoSinEsperar(
+          {
+            to: email,
+            subject: "Activa tu cuenta - Focus Power Fit",
+            ...plantillaCodigo(
+              "Activa tu cuenta",
+              "Usa este código para crear la contraseña de tu cuenta:",
+              codigo
+            ),
+          },
+          "No se pudo enviar el código de activación"
+        );
+      } else {
+        enviarCorreoSinEsperar(
+          {
+            to: email,
+            subject: "No encontramos tu ficha - Focus Power Fit",
+            ...plantillaCorreo({
+              titulo: "No encontramos tu ficha",
+              parrafos: [
+                "No encontramos una ficha activa del gimnasio con este correo. Si eres cliente de Focus Power Fit, acércate al mesón de tu sucursal para revisar tu correo.",
+              ],
+              notas: ["Si no lo solicitaste, ignora este correo."],
+            }),
+          },
+          "No se pudo enviar el aviso de ficha no encontrada"
+        );
+      }
+    }
+  } catch (error) {
+    // Se registra sin cambiar la respuesta, para no revelar si la ficha existe.
+    console.error("Error al solicitar activación:", error.message);
+  }
+
+  return res.status(202).json(RESPUESTA_ACTIVACION);
+};
+
+export const confirmarActivacion = async (req, res) => {
+  const email = normalizarEmail(req.body?.email);
+  const codigo =
+    typeof req.body?.codigo === "string" ? req.body.codigo : "";
+  const { password, aceptaTerminos } = req.body ?? {};
+
+  const errorPassword = validarPassword(password);
+
+  if (errorPassword) {
+    return res.status(400).json({ ok: false, mensaje: errorPassword });
+  }
+
+  if (aceptaTerminos !== true) {
+    return res.status(400).json({
+      ok: false,
+      mensaje:
+        "Debes aceptar los términos y el tratamiento de tus datos personales",
+    });
+  }
+
+  const pendiente = obtenerVigente(activacionesPendientes, email);
+
+  if (!pendiente) {
+    return res.status(400).json(RESPUESTA_CODIGO_INVALIDO);
+  }
+
+  if (!codigoCoincide(codigo, pendiente.codigoHash)) {
+    pendiente.intentos += 1;
+
+    if (pendiente.intentos >= MAXIMO_INTENTOS) {
+      activacionesPendientes.delete(email);
+    }
+
+    return res.status(400).json(RESPUESTA_CODIGO_INVALIDO);
+  }
+
+  activacionesPendientes.delete(email);
+
+  try {
+    const [cliente, usuarioExistente] = await Promise.all([
+      Cliente.findByPk(pendiente.clienteId),
+      buscarPorCorreo(Usuario, email, { attributes: ["id", "email"] }),
+    ]);
+
+    if (!cliente || cliente.estado !== "Activo" || usuarioExistente) {
+      return res.status(409).json({
+        ok: false,
+        mensaje:
+          "No se pudo activar la cuenta. Si ya la activaste, inicia sesión; si no, acércate al mesón de tu sucursal.",
+      });
+    }
+
+    const usuario = await Usuario.create({
+      nombre: cliente.nombre,
+      email,
+      passwordHash: await bcrypt.hash(password, 10),
+      rol: "cliente",
+      estado: "activo",
+      terminosAceptadosAt: new Date(),
+    });
+
+    registrarEvento("cuenta_activada", { usuarioId: usuario.id });
+
+    return res.status(201).json(respuestaSesion(usuario));
+  } catch (error) {
+    console.error("Error al activar la cuenta:", error.message);
+
+    return res.status(500).json({
+      ok: false,
+      mensaje: "No se pudo activar la cuenta",
     });
   }
 };

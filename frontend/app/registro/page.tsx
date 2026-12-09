@@ -212,7 +212,7 @@ export default function RegistroPage() {
               </button>
             </form>
           )}
-          <p className="registro-pie">¿Ya tienes cuenta? <Link href="/login">Inicia sesión</Link></p>
+          <p className="registro-pie">¿Ya eres cliente del gimnasio? <Link href="/activar">Activa tu cuenta</Link> · ¿Ya tienes cuenta? <Link href="/login">Inicia sesión</Link></p>
         </section>
         <p className="registro-footer">© {new Date().getFullYear()} Focus Power Fit</p>
       </div>

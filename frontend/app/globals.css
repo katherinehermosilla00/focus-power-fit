@@ -2843,6 +2843,11 @@ body {
 
 /* ESTADO */
 
+.clientes-por-verificar {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
 .clientes-estado {
 
   display: inline-flex;

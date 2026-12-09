@@ -114,8 +114,8 @@ test("La invitación lleva el botón para crear la cuenta y no se envía a quien
   assert.equal(resultado.enviados, 1);
   assert.equal(enviados[0].to, "Berta@Prueba.cl");
   assert.equal(enviados[0].subject, "Activa tu cuenta en Focus Power Fit");
-  assert.match(enviados[0].html, /Crear mi cuenta/);
-  assert.match(enviados[0].text, /\/registro\//);
+  assert.match(enviados[0].html, /Activar mi cuenta/);
+  assert.match(enviados[0].text, /\/activar\//);
   assert.match(enviados[0].text, /Hola Berta,/);
 
   const deCarlos = await Recordatorio.findOne({

@@ -393,9 +393,13 @@ export default function ClientesPage() {
     const texto = busqueda.trim().toLowerCase();
 
     return clientes.filter((cliente) => {
+      // Quien se registró solo en la web queda sin sucursal hasta que el
+      // gimnasio revisa que de verdad es cliente y le asigna una.
       const coincideSucursal =
         sucursalFiltro === "todas" ||
-        cliente.sucursalId === Number(sucursalFiltro);
+        (sucursalFiltro === "web"
+          ? cliente.sucursalId === null
+          : cliente.sucursalId === Number(sucursalFiltro));
 
       const coincideBusqueda =
         !texto ||
@@ -699,6 +703,10 @@ export default function ClientesPage() {
                   Todas las sucursales
                 </option>
 
+                <option value="web">
+                  Registrados en la web (por verificar)
+                </option>
+
                 {sucursales.map((sucursal) => (
                   <option
                     key={sucursal.id}
@@ -763,14 +771,23 @@ export default function ClientesPage() {
                         </td>
 
                         <td>
-                          <span className="clientes-sucursal">
-                            {cliente.sucursal?.nombre ||
-                              sucursales.find(
-                                (s) =>
-                                  s.id === cliente.sucursalId
-                              )?.nombre ||
-                              "Sin sucursal"}
-                          </span>
+                          {cliente.sucursalId === null ? (
+                            <span
+                              className="clientes-sucursal clientes-por-verificar"
+                              title="Se registró en la web y no tiene sucursal. Revisa si es cliente del gimnasio y asígnale su sucursal."
+                            >
+                              Registro web · por verificar
+                            </span>
+                          ) : (
+                            <span className="clientes-sucursal">
+                              {cliente.sucursal?.nombre ||
+                                sucursales.find(
+                                  (s) =>
+                                    s.id === cliente.sucursalId
+                                )?.nombre ||
+                                "Sin sucursal"}
+                            </span>
+                          )}
                         </td>
 
                         <td className="clientes-dato">

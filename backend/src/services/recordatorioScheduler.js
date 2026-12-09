@@ -208,8 +208,8 @@ function correoRecordatorio(recordatorio, inicioClase) {
         etiqueta: "Bienvenido a Focus Power Fit",
         titulo: "Activa tu cuenta",
         parrafos,
-        boton: { texto: "Crear mi cuenta", url: `${urlSitio()}/registro/` },
-        notas: ["Usa este mismo correo al crear tu cuenta. Si ya la creaste, ignora este mensaje."],
+        boton: { texto: "Activar mi cuenta", url: `${urlSitio()}/activar/` },
+        notas: ["Usa este mismo correo para activar tu cuenta. Si ya la activaste, ignora este mensaje."],
       }),
     };
   }

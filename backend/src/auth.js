@@ -4,6 +4,8 @@ import {
   loginUsuario,
   registrarUsuario,
   restablecerPassword,
+  solicitarActivacion,
+  confirmarActivacion,
   solicitarRecuperacion,
   verificarRegistro,
 } from "./authController.js";
@@ -43,5 +45,7 @@ router.post("/register", limiteRegistro, registrarUsuario);
 router.post("/register/verify", limiteVerificacion, verificarRegistro);
 router.post("/password/forgot", limiteRecuperacion, solicitarRecuperacion);
 router.post("/password/reset", limiteVerificacion, restablecerPassword);
+router.post("/activar", limiteRecuperacion, solicitarActivacion);
+router.post("/activar/confirmar", limiteVerificacion, confirmarActivacion);
 
 export default router;
